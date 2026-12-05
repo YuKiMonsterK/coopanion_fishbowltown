@@ -91,13 +91,17 @@ const call = {} as ToolCallContext;
 describe('Fishbowl World', () => {
   it('distinguishes fish phone meetings from town resident interactions', async () => {
     const prompt = await readFile(new URL('../src/ENV_PROMPT.md', import.meta.url), 'utf8');
-    expect(prompt).toContain('若目標是鎮民，不要附加 `meet`');
-    expect(prompt).toContain('文字已照常送出、約見沒有建立');
+    expect(prompt).toContain('若目標是鎮民，不要附加小手機 `meet`');
+    expect(prompt).toContain('文字已送出、約見未建立');
     expect(prompt).toContain('不要重送文字');
-    expect(prompt).toContain('查 `topic:"地圖"` 和 `topic:"怎麼做", verb:"walk"`');
-    expect(prompt).toContain('依原生指南提交 `action:"world"` 的 `world.do:"walk"`');
+    expect(prompt).toContain('這裡的 `meet.place` 必須用列出的英文代碼');
+    expect(prompt).toContain('`world.do:"walk"` → `to` 完全不同');
+    expect(prompt).toContain('後者照島上指南填中文地名或店名');
     expect(prompt).toContain('需要多回合完成的移動或尋人行動');
     expect(prompt).toContain('固定自動喚醒間隔會覆蓋這個值');
+    expect(prompt).toContain('讓小鎮回傳可用選項');
+    expect(prompt).toContain('{"action":"world","world":{"do":"door_step","run":"局號"}}');
+    expect(prompt).toContain('等主人選好後再提交下一步');
   });
 
   it('declares overview and settings as separate extension panels', () => {
