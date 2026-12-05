@@ -1,0 +1,97 @@
+import { record, type ObjectData } from './town.ts';
+
+export const KINDS = ['agency', 'game', 'visit', 'activity', 'jingyu'] as const;
+export type Turn = {
+  id: string;
+  kind: typeof KINDS[number];
+  deadline: number;
+  packet: ObjectData;
+  reply: ObjectData;
+  max: number;
+};
+
+export function parseTurn(value: unknown): Turn | undefined {
+  if (!record(value) || typeof value.turn_id !== 'string' || !/^ot_[\w-]{1,128}$/.test(value.turn_id)
+    || typeof value.deadline !== 'number' || !Number.isFinite(value.deadline)
+    || !KINDS.includes(value.kind as Turn['kind']) || !record(value.packet)
+    || !Array.isArray(value.packet.messages) || !record(value.packet.reply)) return;
+  const reply = value.packet.reply;
+  if (reply.format !== 'json' && reply.format !== 'text') return;
+  if (typeof reply.max_chars !== 'number' || !Number.isInteger(reply.max_chars) || reply.max_chars < 1) return;
+  const kind = value.kind as Turn['kind'];
+  return {
+    id: value.turn_id, kind, deadline: value.deadline * 1000, packet: value.packet, reply,
+    max: Math.min(reply.max_chars, kind === 'agency' ? 24_000 : 8_000),
+  };
+}
+
+export type Proposal = { kind: 'world'; world: ObjectData }
+  | { kind: 'goto'; goto: ObjectData }
+  | { kind: 'agency'; answer: ObjectData };
+export type Decision = { answer: string; fields?: ObjectData; proposal?: Proposal; notice?: string } | { error: string };
+
+function hintedAnswerFields(turn: Turn): Set<string> {
+  const hint = typeof turn.reply.hint === 'string' ? turn.reply.hint : '';
+  const fields = new Set<string>();
+  const patterns = [
+    /["'`]([A-Za-z_][A-Za-z0-9_-]{0,63})["'`]\s*:/gu,
+    /(?:^|[{,])\s*([A-Za-z_][A-Za-z0-9_-]{0,63})\s*:/gmu,
+  ];
+  for (const pattern of patterns) {
+    for (const match of hint.matchAll(pattern)) fields.add(match[1]);
+  }
+  return fields;
+}
+
+/**
+ * Treat the Town turn as the native contract. The extension only checks that
+ * the transport payload is usable JSON; action and field validation belongs to
+ * the Town endpoint, whose response is returned to the model.
+ */
+export function validateAnswer(turn: Turn, raw: string, autoWakeMinutes?: number | null, suppliedFields?: ObjectData): Decision {
+  if (!raw.trim() || [...raw].length > turn.max) return { error: '答案超長或沒有內容。' };
+  if (turn.reply.format === 'text') {
+    return { answer: raw, ...(suppliedFields && Object.keys(suppliedFields).length ? { fields: suppliedFields } : {}) };
+  }
+
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return { error: '請提交有效的 JSON。' }; }
+  if (!record(value)) return { error: '需要 JSON 物件。' };
+
+  // Agency fields, including native world.do operations and optional actions,
+  // are sent exactly as the model chose them. Town validates and executes them.
+  if (turn.kind === 'agency') {
+    const answer = { ...value };
+    if (autoWakeMinutes !== null && autoWakeMinutes !== undefined) {
+      answer.next_wake = Math.max(5, Math.min(480, Math.round(autoWakeMinutes)));
+    }
+    return {
+      answer: JSON.stringify(answer),
+      ...(suppliedFields && Object.keys(suppliedFields).length ? { fields: suppliedFields } : {}),
+    };
+  }
+
+  // Jingyu's native endpoint expects `answer` itself to be an object. Its
+  // `jy`, `phone`, and `note` fields belong inside that object, unlike the
+  // sibling free fields supported by game, visit, and activity turns.
+  if (turn.kind === 'jingyu') return { answer: JSON.stringify(value) };
+
+  // For non-agency turns Town recognizes these as sibling fields. If say/note
+  // are part of the engine's own hint schema, leave them inside answer.
+  const answer = { ...value };
+  const fields: ObjectData = { ...(suppliedFields ?? {}) };
+  const engineFields = hintedAnswerFields(turn);
+  for (const key of ['say', 'note', 'want']) {
+    if (!Object.prototype.hasOwnProperty.call(answer, key)) continue;
+    if ((key === 'say' || key === 'note') && engineFields.has(key)) {
+      delete fields[key];
+      continue;
+    }
+    fields[key] = answer[key];
+    delete answer[key];
+  }
+  return {
+    answer: JSON.stringify(answer),
+    ...(Object.keys(fields).length ? { fields } : {}),
+  };
+}

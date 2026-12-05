@@ -1,0 +1,89 @@
+.fishbowl-page {
+  --fishbowl-line: color-mix(in srgb, currentColor 15%, transparent);
+  --fishbowl-wash: color-mix(in srgb, currentColor 4%, transparent);
+  display: grid;
+  max-width: 44rem;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.fishbowl-page [hidden] { display: none !important; }
+
+.fishbowl-card {
+  border: 1px solid var(--fishbowl-line);
+  border-radius: 14px;
+  background: var(--fishbowl-wash);
+  padding: clamp(0.875rem, 3vw, 1.25rem);
+}
+
+.fishbowl-page h2, .fishbowl-page h3, .fishbowl-page p { margin: 0; }
+.fishbowl-page h2 { font-size: 1.1rem; }
+.fishbowl-page h3 { font-size: 1rem; }
+.fishbowl-muted { opacity: 0.8; line-height: 1.55; }
+
+.fishbowl-header, .fishbowl-connection, .fishbowl-command, .fishbowl-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.fishbowl-header + .fishbowl-connection:not(:empty) { margin-top: 0.85rem; }
+
+.fishbowl-status {
+  border: 1px solid var(--fishbowl-line);
+  border-radius: 999px;
+  padding: 0.22rem 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.fishbowl-status[data-state='online'] { background: #d9f5ea; color: #144f3f; }
+.fishbowl-status[data-state='setup'] { background: #fff0d0; color: #6a4600; }
+
+.fishbowl-setup, .fishbowl-items, .fishbowl-item {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+}
+
+.fishbowl-steps {
+  margin: 0;
+  padding-inline-start: 1.35rem;
+  line-height: 1.6;
+}
+
+.fishbowl-command {
+  background: var(--fishbowl-wash);
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--fishbowl-line);
+  border-radius: 8px;
+}
+
+.fishbowl-command code { font-size: 0.82rem; overflow-wrap: anywhere; user-select: text; }
+.fishbowl-button {
+  padding: 0.42rem 0.8rem;
+  border: 1px solid var(--fishbowl-line);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--fishbowl-wash);
+  font: inherit;
+  cursor: pointer;
+}
+.fishbowl-button:hover:not(:disabled) { filter: brightness(0.9); }
+.fishbowl-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.fishbowl-button:disabled { opacity: 0.55; cursor: default; }
+.fishbowl-primary { background: #156754; color: #fff; }
+.fishbowl-actions { justify-content: flex-start; }
+.fishbowl-feedback:not(:empty) { margin-top: 0.8rem; }
+.fishbowl-item pre { overflow: auto; }
+.fishbowl-item + .fishbowl-item { border-top: 1px solid var(--fishbowl-line); padding-top: 0.85rem; }
+
+
+
+
+
+
+
+
