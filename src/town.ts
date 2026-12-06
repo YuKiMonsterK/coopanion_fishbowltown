@@ -54,11 +54,13 @@ export class Town {
     const code = record(value) && typeof (value.code ?? value.error) === 'string'
       ? String(value.code ?? value.error) : '';
     const reason = record(value) && typeof value.reason === 'string' ? value.reason.slice(0, 600) : undefined;
-    const retry = (record(value) ? value.retry_after : undefined) ?? response.headers.get('Retry-After');
-    const seconds = Number(retry);
-    const retryAfterSeconds = (typeof retry === 'number' || typeof retry === 'string') && seconds > 0
-      && Number.isFinite(seconds) ? seconds : undefined;
-    const retryMs = retryAfterSeconds === undefined ? 3_000 : Math.min(60_000, retryAfterSeconds * 1000);
+    const header = response.headers.get('Retry-After');
+    const bodyDelay = record(value) ? value.retry_after : undefined;
+    const headerDelay = header && !Number.isFinite(Number(header)) ? (Date.parse(header) - Date.now()) / 1000 : Number(header);
+    const seconds = Math.min(Number.MAX_SAFE_INTEGER / 1000,
+      Math.max(0, ...[headerDelay, Number(bodyDelay)].filter(Number.isFinite)));
+    const retryAfterSeconds = seconds > 0 ? seconds : undefined;
+    const retryMs = retryAfterSeconds === undefined ? 3_000 : Math.ceil(retryAfterSeconds * 1000);
     throw new TownError(response.status, code, retryMs, reason, retryAfterSeconds);
   }
 }
@@ -71,5 +73,9 @@ export function retryWait(error: unknown, consecutive: number): number {
 }
 
 export async function pause(ms: number, signal: AbortSignal): Promise<void> {
-  await delay(ms, undefined, { signal }).catch(() => {});
+  while (ms > 0 && !signal.aborted) {
+    const chunk = Math.min(ms, 2_147_483_647);
+    await delay(chunk, undefined, { signal }).catch(() => {});
+    ms -= chunk;
+  }
 }

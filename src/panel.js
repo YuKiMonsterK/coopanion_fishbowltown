@@ -142,7 +142,10 @@ function mountPanel(ctx, page) {
         connection.className = 'fb-muted fb-subtitle';
         connection.textContent = page === 'overview' ? '查看连接、待确认事项与账务'
           : page === 'settings' ? '调整唤醒方式与回合偏好' : '整理她在鱼缸岛上的近况';
-        title.append(h1, connection);
+        const attribution = document.createElement('p');
+        attribution.className = 'fb-muted fb-subtitle';
+        attribution.textContent = '非官方扩展 · 雪怪小K维护';
+        title.append(h1, attribution, connection);
         const wake = document.createElement('button');
         wake.type = 'button';
         wake.textContent = '手动唤醒';

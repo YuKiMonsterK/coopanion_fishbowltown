@@ -4,7 +4,7 @@ import { FishbowlWorld, LOOK, RECORDS, SUBMIT, TURN_EVENT } from './world.ts';
 
 export const FISHBOWL: WorldDefinition<Config> = {
   id: 'fishbowltown',
-  label: '鱼缸岛',
+  label: '鱼缸岛（第三方接入）',
   defaults: () => ({ ...DEFAULTS }),
   create: (ctx) => new FishbowlWorld(ctx.dataDir, undefined, {
     get: (name) => ctx.secret(name),

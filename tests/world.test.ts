@@ -1055,7 +1055,7 @@ describe('Fishbowl World', () => {
     });
   });
 
-  it('honors the Town rate-limit delay and makes one manual wake retry', async () => {
+  it('honors the longer Retry-After when scheduling a manual wake retry', async () => {
     const h = harness(turn('game'));
     const limited = () => Response.json({ code: 'TOWN_RATE_LIMITED', retry_after: 0.01 }, {
       status: 429, headers: { 'Retry-After': '120' },
@@ -1063,15 +1063,13 @@ describe('Fishbowl World', () => {
     h.queueWakeResponses(limited(), limited());
     await h.world.start(h.host);
     const wakeCalls = () => h.requests.filter(({ url }) => url === BASE + 'agency');
-    const pending = { message: '小镇限流，要求等 1 秒。扩展会自动再请一次。' };
+    const pending = { message: '小镇限流，要求等 120 秒。扩展会自动再请一次。' };
     expect(await h.invoke('overview', 'wake', [])).toEqual(pending);
     expect(await h.invoke('overview', 'wake', [])).toEqual(pending);
     expect(wakeCalls()).toHaveLength(1);
-    await vi.waitFor(async () => expect(await h.invoke('overview', 'status', [])).toMatchObject({
-      manualWakeStatus: '小镇暂时限制唤醒请求，要求等 1 秒。',
-    }), { timeout: 3500 });
-    expect(wakeCalls()).toHaveLength(2);
-    expect(await h.invoke('overview', 'wake', [])).toEqual({ message: '请等待手动唤醒冷却结束。' });
+    expect(await h.invoke('overview', 'status', [])).toMatchObject({ manualWakeStatus: pending.message });
+    await h.world.stop();
+    expect(wakeCalls()).toHaveLength(1);
   });
 
   it('cancels a pending manual wake retry when the extension stops', async () => {
