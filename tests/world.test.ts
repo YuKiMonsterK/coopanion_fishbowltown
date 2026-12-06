@@ -133,6 +133,9 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
     if (route === 'isle/look') {
       const request = JSON.parse(String(init?.body ?? '{}')) as { read?: { topic?: string; spot?: string } };
       if (request.read?.topic === '怎么做') return body({ text: '查看用 isle/look：请填地点。' });
+      if (request.read?.topic === '铺位') return body({
+        ok: true, page: 1, next: 2, items: ['U-0001 整栋开店'], text: 'U-0001 整栋开店',
+      });
       if (request.read?.topic === '田') return Response.json({
         code: 'TOWN_RATE_LIMITED', reason: `稍候 ${CODE}`, retry_after: 29,
       }, { status: 429 });
@@ -579,6 +582,24 @@ describe('Fishbowl World', () => {
     expect(await h.invoke('overview', 'status', [])).toMatchObject({
       recentTurns: [expect.objectContaining({ status: '已提交', receipt })],
     });
+  });
+
+  it('forwards official business filters and surfaces Town pagination', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const look = h.world.tools().find((item) => item.name === 'fishbowltown_look')!.handler;
+    const shops = await look({ topic: '铺位', kind: ' 饮品 ', near: '广场', more: '{"kind":"书"}' }, call);
+    expect(shops).toMatchObject({ text: expect.stringMatching(/整栋开店[\s\S]*page:2/) });
+    await look({ topic: '店', sells: ' flour ', near: '广场' }, call);
+    await look({ topic: '统计', panel: ' 需求 ', turn_id: 'ot_synthetic' }, call);
+    expect(h.requests.filter(({ url }) => url === BASE + 'isle/look' || url === BASE + 'isle/read')
+      .map(({ init }) => JSON.parse(String(init?.body)))).toEqual([
+      { read: { topic: '铺位', kind: '饮品', near: '广场' } },
+      { read: { topic: '店', sells: 'flour', near: '广场' } },
+      { turn: 'ot_synthetic', read: { do: 'look', topic: '统计', panel: '需求' } },
+    ]);
+    expect(h.requests.some(({ url }) => url.endsWith('/turns/ot_synthetic'))).toBe(false);
   });
 
   it('uses the official turn-bound read endpoint without posting an answer', async () => {

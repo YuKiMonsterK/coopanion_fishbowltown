@@ -51,6 +51,9 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
       spot: { type: 'string', minLength: 1, maxLength: 60, description: '店号、地号、楼号或地名。查询「样子」时必须填写；「我的店」也可用。' },
       near: { type: 'string', minLength: 1, maxLength: 60, description: '查某处附近的地图、地、楼、铺位、店或田，填地名或编号。' },
       good: { type: 'string', minLength: 1, maxLength: 60, description: '查价格时填写小镇提供的货号。' },
+      kind: { type: 'string', minLength: 1, maxLength: 60, description: '查店或铺位时按小镇提供的类别筛选；查「玩的」时可填游戏名。' },
+      sells: { type: 'string', minLength: 1, maxLength: 60, description: '查「店」时填货号，看附近哪家在卖。' },
+      panel: { type: 'string', minLength: 1, maxLength: 60, description: '查「统计」或「我的店」时选择分项，例如「需求」或「等级」。' },
       verb: { type: 'string', maxLength: 80, description: '查「怎么做」时填动作或指南的步骤名，例如「开店 装修」「开店全文」「shop」。' },
       filter: { type: 'string', maxLength: 80 },
       page: { type: 'integer', minimum: 1, maximum: 100 },
@@ -1025,16 +1028,19 @@ export class FishbowlWorld implements World {
       }));
     }
     const topic = args.topic === undefined ? '我的' : args.topic;
-    for (const key of ['spot', 'near', 'good', 'verb', 'filter', 'page']) {
+    const textFilters = ['spot', 'near', 'good', 'kind', 'sells', 'panel'];
+    for (const key of [...textFilters, 'verb', 'filter', 'page']) {
       if (args[key] !== undefined) filters[key] = args[key];
     }
-    const { spot, near, good, verb, filter, page } = filters;
+    const { spot, verb, filter, page } = filters;
     if (typeof topic !== 'string' || !topic.trim() || topic.length > 80
-      || [spot, near, good].some((value) => value !== undefined
-        && (typeof value !== 'string' || !value.trim() || value.trim().length > 60))
+      || textFilters.some((key) => {
+        const value = filters[key];
+        return value !== undefined && (typeof value !== 'string' || !value.trim() || value.trim().length > 60);
+      })
       || [verb, filter].some((value) => value !== undefined && (typeof value !== 'string' || value.length > 80))
       || (page !== undefined && (typeof page !== 'number' || !Number.isInteger(page) || page < 1 || page > 100))) {
-      return fail('逛岛查询格式无效，请检查 topic、spot、near、good、filter、verb 或 page。', 'BAD_ARGS');
+      return fail('逛岛查询格式无效，请检查查询主题、筛选条件和页码。', 'BAD_ARGS');
     }
     if (topic.trim() === '样子' && spot === undefined) {
       return fail('查询「样子」需要 spot，请填小镇给的店号、地号、楼号或地名。', 'BAD_ARGS');
@@ -1051,9 +1057,10 @@ export class FishbowlWorld implements World {
       try { await run.state.update((state) => ({ ...state, isleLookCalls: run.isleLookCalls })); } catch { /* limiter remains active in memory */ }
     }
     const query: ObjectData = { ...filters, topic: topic.trim() };
-    if (typeof spot === 'string') query.spot = spot.trim();
-    if (typeof near === 'string') query.near = near.trim();
-    if (typeof good === 'string') query.good = good.trim();
+    for (const key of textFilters) {
+      const value = query[key];
+      if (typeof value === 'string') query[key] = value.trim();
+    }
     try {
       const path = turn ? 'isle/read' : 'isle/look';
       const payload = turn ? { turn: turn.id, read: { ...query, do: 'look' } } : { read: query };
@@ -1070,9 +1077,14 @@ export class FishbowlWorld implements World {
       const limitHint = limits && topic.trim() === '怎么做' && programGuide
         ? `\n本回合提交店铺程序时，程序（code / rules）最多 ${limits.code} 字，整份 JSON 最多 ${limits.total} 字。普通操作仍按本回合原字数上限。`
         : '';
+      const currentPage = typeof result.page === 'number' ? result.page : typeof page === 'number' ? page : 1;
+      const cursor = result.next;
+      const nextPage = typeof cursor === 'number' && Number.isInteger(cursor) && cursor > currentPage && cursor <= 100
+        ? `\n小镇还有下一页。用相同筛选和 page:${cursor}${turn ? '（保留当前 turn_id）' : ''}继续查。`
+        : '';
       return {
         data: JSON.parse(run.api.redact(JSON.stringify(result))) as ObjectData,
-        text: text + isleToolHint(text, Boolean(turn)) + limitHint,
+        text: text + isleToolHint(text, Boolean(turn)) + limitHint + nextPage,
       };
     } catch (error) {
       if (!(error instanceof TownError)) return fail('逛岛查询暂时失败。');

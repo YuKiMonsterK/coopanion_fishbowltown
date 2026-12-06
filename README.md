@@ -41,6 +41,8 @@
 
 开店进度用 `fishbowltown_look` 查询 `{"topic":"怎么做","verb":"开店"}`。小镇提供「开店 拿楼」「开店 装修」「开店 开张」等分步说明，「开店全文」可一次查看。付费操作先核对可用鲸币及当次报价，可能换用饭票或收费不明时，先给主人确认。
 
+找铺位可用 `{"topic":"铺位","kind":"饮品","near":"广场"}`。照回覆的下一页继续查，留意列表也可能含住宅床位。如果「楼」没有待承包项目，可以查「铺位」的整栋开店选项，并核对租期和室内。找原料供应可用 `{"topic":"店","sells":"flour","near":"广场"}`，需求榜用 `{"topic":"统计","panel":"需求"}`。
+
 ## 来源
 
 - [Cortico World 扩展模板](https://github.com/Pal-AI-Lab/Cortico/tree/main/templates/extension/world)，MIT。保留在 `LICENSE`。
