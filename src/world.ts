@@ -13,7 +13,7 @@ const ISLE_PANEL = 'isle';
 const PROPOSAL_TTL = 600_000;
 const MAX_RECENT_TURNS = 10;
 const DASHBOARD_REFRESH = 60_000;
-const ISLE_REFRESH = 120_000;
+const PORTRAIT_REFRESH = 10 * 60_000;
 const ENV_PROMPT = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 export const TURN_EVENT = ID + '.turn';
 export const SUBMIT: Omit<ToolDef, 'handler'> = {
@@ -77,7 +77,7 @@ type Runtime = {
   lastAgencyAt?: number;
   nextWakeAt?: number;
   isleLookCalls: number[];
-  overview?: { updatedAt: number; isleUpdatedAt: number; status: ObjectData; isle?: ObjectData; error?: string };
+  overview?: { updatedAt: number; portraitUpdatedAt: number; status: ObjectData; portrait?: ObjectData; error?: string };
   overviewJob?: Promise<void>;
   status: string;
   eventStatus: string;
@@ -86,6 +86,17 @@ type SecretAccess = {
   get: (name: string) => string;
   store: (name: string, value: string) => void;
 };
+
+export function safeSpriteImageUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.hostname !== 'fishbowltown.com' || url.port
+      || url.username || url.password || url.search || url.hash
+      || !/^\/town\/api\/outside\/look\/img\/(?:[A-Za-z0-9_-]|:|%3[Aa])+\/[A-Za-z0-9._-]+\/(?:full|face|angles)\.webp$/u.test(url.pathname)) return;
+    return url.href;
+  } catch { return; }
+}
 
 function summarizeRecentTurn(turn: Turn, answer: string, api: Town): string {
   if (turn.kind === 'visit') return '在串門時回覆了對方。';
@@ -248,12 +259,23 @@ export class FishbowlWorld implements World {
       : !this.codeConfigured || status === '已停止' ? 'offline'
       : status === '已連線' ? 'online'
         : status === '正在連線' ? 'loading' : 'error';
+    const pendingCount = run
+      ? run.state.current.consents.length
+        + [...run.proposals.values()].filter((item) => item.expiresAt > Date.now()).length
+      : 0;
     return {
-      lamps: [{
-        label: '魚缸小鎮',
-        state: lampState,
-        hint: status,
-      }],
+      lamps: [
+        { label: '魚缸小鎮', state: lampState, hint: status },
+        {
+          label: '待確認事項',
+          state: lampState === 'error' ? 'error' : !run || lampState === 'offline' ? 'offline'
+            : pendingCount ? 'loading' : lampState,
+          hint: pendingCount ? `${pendingCount} 項待主人處理`
+            : lampState === 'online' ? '目前沒有待確認事項'
+              : lampState === 'error' ? '暫時無法讀取待確認事項'
+                : '尚未連線，無法讀取待確認事項',
+        },
+      ],
       panels: [
         { id: OVERVIEW_PANEL, title: '總覽' },
         { id: ISLE_PANEL, title: '島上資料' },
@@ -676,33 +698,35 @@ export class FishbowlWorld implements World {
       run.overviewJob = (async () => {
         try {
           const raw = await run.api.request('status', run.stop.signal, undefined, 10_000);
-          const isleStatus = record(raw.isle) ? raw.isle : undefined;
           const status: ObjectData = {};
           for (const key of [
             'outside_state', 'status', 'now_line', 'now_at', 'isle', 'piggy_yuan', 'balance_yuan',
             'piggy_known', 'piggy_stale', 'piggy_as_of', 'piggy_note', 'ghost_today',
           ]) if (raw[key] !== undefined) status[key] = raw[key];
-          let isle = run.overview?.isle;
-          let isleUpdatedAt = run.overview?.isleUpdatedAt ?? 0;
-          if (isleStatus?.here === true && now - isleUpdatedAt >= ISLE_REFRESH) {
-            const result = await this.isleLook(run, { topic: '我的' });
-            if ('failed' in result) throw new Error('isle/look unavailable');
-            isle = result.data as ObjectData;
-            isleUpdatedAt = now;
-          } else if (isleStatus?.here !== true) {
-            isle = undefined;
+          let portrait = run.overview?.portrait;
+          let portraitUpdatedAt = run.overview?.portraitUpdatedAt ?? 0;
+          if (now - portraitUpdatedAt >= PORTRAIT_REFRESH) {
+            try {
+              const look = await run.api.request('look', run.stop.signal, undefined, 10_000);
+              const images = record(look.images) ? look.images : {};
+              const full = safeSpriteImageUrl(images.full);
+              portrait = full ? { full, ...(typeof look.name === 'string' ? { name: look.name } : {}) } : undefined;
+              portraitUpdatedAt = now;
+            } catch {
+              // A hidden or not-yet-created sprite is an empty state, not a dashboard failure.
+              portrait = undefined;
+              portraitUpdatedAt = now;
+            }
           }
           const cleanedStatus = JSON.parse(run.api.redact(JSON.stringify(status))) as ObjectData;
-          const cleanedIsle = isle === undefined ? undefined
-            : JSON.parse(run.api.redact(JSON.stringify(isle))) as ObjectData;
           run.overview = {
-            updatedAt: now, isleUpdatedAt, status: cleanedStatus,
-            ...(cleanedIsle ? { isle: cleanedIsle } : {}),
+            updatedAt: now, portraitUpdatedAt, status: cleanedStatus,
+            ...(portrait ? { portrait } : {}),
           };
         } catch {
           run.overview = {
-            updatedAt: now, isleUpdatedAt: run.overview?.isleUpdatedAt ?? 0,
-            status: run.overview?.status ?? {}, isle: run.overview?.isle,
+            updatedAt: now, portraitUpdatedAt: run.overview?.portraitUpdatedAt ?? 0,
+            status: run.overview?.status ?? {}, portrait: run.overview?.portrait,
             error: '暫時無法同步魚缸近況。',
           };
         }
@@ -714,7 +738,7 @@ export class FishbowlWorld implements World {
     if (!overview) return { status: {}, error: '暫時無法同步魚缸近況。' };
     return {
       status: overview.status,
-      isle: overview.isle,
+      portrait: overview.portrait,
       updatedAt: overview.updatedAt,
       error: overview.error,
     };

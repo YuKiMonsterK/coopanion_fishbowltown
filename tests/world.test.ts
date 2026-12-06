@@ -7,7 +7,7 @@ import { dryMountWorld } from 'cortico/extensions/dry-mount.ts';
 import { checkDescribe } from 'cortico/extensions/describe-export.ts';
 import { fileURLToPath } from 'node:url';
 import { FISHBOWL } from '../src/definition.ts';
-import { FishbowlWorld, SUBMIT } from '../src/world.ts';
+import { FishbowlWorld, safeSpriteImageUrl, SUBMIT } from '../src/world.ts';
 import { StateFile } from '../src/state.ts';
 // @ts-expect-error The browser panel is a JavaScript client bundle without a TypeScript declaration.
 import { describeRecentAction, formatIsleList, formatIsleResponse } from '../src/panel.js';
@@ -70,6 +70,11 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       piggy_yuan: '12.50', piggy_known: true,
       ghost_today: { n: 2, yuan: '0.04', not_charged: 1 },
     });
+    if (route === 'look') return body({
+      ok: true, name: '測試魚', images: {
+        full: 'https://fishbowltown.com/town/api/outside/look/img/f_synthetic/v2/full.webp',
+      },
+    });
     if (route === 'isle/look') {
       const request = JSON.parse(String(init?.body ?? '{}')) as { topic?: string };
       if (request.topic === '玩的') return body({ ok: true, topic: '玩的', run: 'G43bf88ce7c', choices: [{ id: 'c1', text: '走左邊' }] });
@@ -119,6 +124,7 @@ describe('Fishbowl World', () => {
       expect.objectContaining({ name: 'fishbowltown.phoneDigestInterval' }),
     ]);
     expect(declaration.lamps?.[0]).toMatchObject({ label: '魚缸小鎮', state: 'offline' });
+    expect(declaration.lamps?.[1]).toMatchObject({ label: '待確認事項', state: 'offline' });
     expect(new FishbowlWorld(scratchDir).envPromptVars()).toEqual({
       'fishbowltown.ownerTurnPrompt': '',
       'fishbowltown.autoWakeInterval': '由她依回合決定（5–480 分鐘）',
@@ -140,6 +146,16 @@ describe('Fishbowl World', () => {
     expect(text).not.toContain('internal-code');
     expect(text).not.toContain('spot_1');
     expect(text).not.toContain('{');
+  });
+
+  it('accepts only Fishbowl Town versioned sprite image URLs', () => {
+    expect(safeSpriteImageUrl('https://fishbowltown.com/town/api/outside/look/img/f_1/v2/full.webp'))
+      .toBe('https://fishbowltown.com/town/api/outside/look/img/f_1/v2/full.webp');
+    expect(safeSpriteImageUrl('https://fishbowltown.com/town/api/outside/look/img/f:1/v2/full.webp'))
+      .toBe('https://fishbowltown.com/town/api/outside/look/img/f:1/v2/full.webp');
+    expect(safeSpriteImageUrl('http://fishbowltown.com/town/api/outside/look/img/f_1/v2/full.webp')).toBeUndefined();
+    expect(safeSpriteImageUrl('https://evil.example/town/api/outside/look/img/f_1/v2/full.webp')).toBeUndefined();
+    expect(safeSpriteImageUrl('https://fishbowltown.com/redirect?url=https://evil.example')).toBeUndefined();
   });
 
   it('cleans code examples from island status text while preserving the useful summary', () => {
@@ -246,7 +262,7 @@ describe('Fishbowl World', () => {
     expect(JSON.stringify(await h.invoke('overview', 'status', [])).toLowerCase()).not.toContain(CODE.toLowerCase());
   });
 
-  it('loads a redacted overview and isle details for the dashboard', async () => {
+  it('loads a redacted overview and the official sprite for the island page', async () => {
     const h = harness();
     await h.world.start(h.host);
     const overview = await h.invoke('overview', 'overview', []);
@@ -256,10 +272,16 @@ describe('Fishbowl World', () => {
         piggy_yuan: '12.50',
         ghost_today: { n: 2, yuan: '0.04' },
       },
-      isle: { text: '島上有一間小店' },
+      portrait: {
+        name: '測試魚',
+        full: 'https://fishbowltown.com/town/api/outside/look/img/f_synthetic/v2/full.webp',
+      },
     });
     expect(h.requests.some((item) => item.url === BASE + 'status')).toBe(true);
-    expect(h.requests.some((item) => item.url === BASE + 'isle/look')).toBe(true);
+    const look = h.requests.find((item) => item.url === BASE + 'look');
+    expect(look?.init?.method).toBe('GET');
+    expect(new Headers(look?.init?.headers).get('Authorization')).toBe(`Bearer ${CODE}`);
+    expect(h.requests.some((item) => item.url === BASE + 'isle/look')).toBe(false);
   });
 
   it('provides a read-only look tool and forwards the requested isle topic', async () => {
@@ -447,8 +469,10 @@ describe('Fishbowl World', () => {
     await vi.waitFor(async () => expect(await h.invoke('overview', 'status', [])).toMatchObject({
       consents: [{ id: '41', name: '測試魚' }],
     }));
+    expect(h.world.webUi().lamps?.[1]).toMatchObject({ label: '待確認事項', state: 'loading', hint: '1 項待主人處理' });
     expect(h.requests.some((item) => item.url.endsWith('/consent'))).toBe(false);
     await h.invoke('overview', 'consent', ['41', 'not_now']);
+    expect(h.world.webUi().lamps?.[1]).toMatchObject({ label: '待確認事項', state: 'online', hint: '目前沒有待確認事項' });
     const post = h.requests.find((item) => item.url.endsWith('/consent'))!;
     expect(JSON.parse(String(post.init?.body))).toEqual({ do: 'consent', with: 'f_synthetic', round: 2, verdict: 'not_now' });
     await h.invoke('overview', 'wake', []);

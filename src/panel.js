@@ -110,6 +110,13 @@ function mountPanel(ctx, page) {
           .fb-setting-field > .fb-muted { margin:0; }
           .fb-grid > .fb-card > form > button { justify-self:start; min-width:150px; }
           .fb .fb-line { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+          .fb-isle-content { display:grid; grid-template-columns:minmax(150px,240px) minmax(0,1fr); gap:clamp(18px,3vw,32px); align-items:center; }
+          .fb-isle-portrait { min-height:240px; display:grid; place-items:center; overflow:hidden; border:1px solid var(--fb-line); border-radius:16px; background:radial-gradient(ellipse at 50% 35%,#fff 0,#f1f7f6 75%); }
+          .fb-isle-portrait img { display:block; max-width:100%; width:auto; height:clamp(220px,38vw,380px); object-fit:contain; }
+          .fb-isle-no-portrait { margin:0; padding:24px; text-align:center; color:var(--fb-mute); }
+          .fb-isle-info { min-width:0; }
+          .fb-isle-status { font-size:1.12rem; font-weight:650; line-height:1.65; }
+          @media (max-width:520px) { .fb-isle-content { grid-template-columns:minmax(0,1fr); } .fb-isle-portrait { min-height:180px; } .fb-isle-portrait img { height:min(70vw,300px); } }
           .fb [hidden] { display:none !important; }
           @media (max-width:760px) { .fb-grid > .fb-card, .fb-grid > .fb-card.fb-feature, .fb-grid > .fb-card.fb-connection-card, .fb-grid > .fb-card.fb-isle-card { grid-column:span 6 !important; } }
           @media (max-width:520px) { .fb { padding:10px; } .fb-grid { grid-template-columns:minmax(0,1fr); gap:10px; } .fb-grid > .fb-card, .fb-grid > .fb-card.fb-wide, .fb-grid > .fb-card.fb-feature, .fb-grid > .fb-card.fb-connection-card, .fb-grid > .fb-card.fb-isle-card, .fb-grid > .fb-card.fb-metric { grid-column:1 !important; } .fb-card { padding:14px; } .fb-params { grid-template-columns:1fr; gap:2px; } .fb-params dd { margin-bottom:5px; } .fb-recent-entry { grid-template-columns:1fr; gap:6px; } }
@@ -225,13 +232,23 @@ function mountPanel(ctx, page) {
         isleGrid.className = 'fb-grid';
         const isleCard = card('島上資料');
         isleCard.classList.add('fb-wide', 'fb-isle-data');
+        const isleContent = document.createElement('div');
+        isleContent.className = 'fb-isle-content';
+        const islePortrait = document.createElement('div');
+        islePortrait.className = 'fb-isle-portrait';
+        const portraitEmpty = document.createElement('p');
+        portraitEmpty.className = 'fb-isle-no-portrait';
+        portraitEmpty.textContent = '魚缸目前沒有提供可顯示的整套立繪。';
+        islePortrait.append(portraitEmpty);
+        const isleInfo = document.createElement('div');
+        isleInfo.className = 'fb-isle-info';
         const isleStatus = document.createElement('p');
         isleStatus.className = 'fb-isle-status';
         const isleUpdated = document.createElement('p');
         isleUpdated.className = 'fb-muted';
-        const isleList = document.createElement('ul');
-        isleList.className = 'fb-isle-list';
-        isleCard.append(isleStatus, isleUpdated, isleList);
+        isleInfo.append(isleStatus, isleUpdated);
+        isleContent.append(islePortrait, isleInfo);
+        isleCard.append(isleContent);
         isleGrid.append(isleCard);
         islePage.append(isleGrid);
 
@@ -606,17 +623,23 @@ function mountPanel(ctx, page) {
           const updatedAt = Number(data.updatedAt);
           isleUpdated.textContent = Number.isFinite(updatedAt) && updatedAt > 0
             ? `更新於 ${new Date(updatedAt).toLocaleTimeString()}` : '尚未取得島上資料。';
-          isleList.replaceChildren();
-          const rows = isle.here === true && data.isle ? formatIsleList(data.isle) : [];
-          for (const row of rows) {
-            const item = document.createElement('li');
-            item.textContent = row;
-            isleList.append(item);
-          }
-          if (!isleList.childElementCount) {
-            const empty = document.createElement('li');
-            empty.textContent = isle.here === true ? '目前沒有可讀的島上資料。' : '她上島後，近況會顯示在這裡。';
-            isleList.append(empty);
+          const portraitUrl = typeof data.portrait?.full === 'string' ? data.portrait.full : '';
+          if (portraitUrl) {
+            const image = document.createElement('img');
+            image.src = portraitUrl;
+            image.alt = '她在魚缸島上的整套立繪';
+            image.loading = 'lazy';
+            image.referrerPolicy = 'no-referrer';
+            image.addEventListener('error', () => {
+              islePortrait.replaceChildren(portraitEmpty);
+              portraitEmpty.textContent = '立繪暫時無法載入；請稍後重新開啟此分頁。';
+            }, { once: true, signal: ctx.signal });
+            islePortrait.replaceChildren(image);
+          } else {
+            portraitEmpty.textContent = isle.here === true
+              ? '魚缸目前沒有提供可顯示的整套立繪。'
+              : '她上島後，這裡會顯示魚缸提供的整套立繪。';
+            islePortrait.replaceChildren(portraitEmpty);
           }
         }
 
