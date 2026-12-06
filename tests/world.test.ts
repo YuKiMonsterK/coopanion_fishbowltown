@@ -278,7 +278,7 @@ describe('Fishbowl World', () => {
     expect(prompt).toContain('设置为非 0 分钟（显示「固定每 N 分钟」）时，这是主人指定的固定间隔，你不能更改');
     expect(prompt).toContain('若目前设置显示「由她依回合决定」，这是主人选的 AI 自主模式');
     expect(prompt).toContain('若目前设置显示「固定每 N 分钟」，N 是主人设置的固定间隔，AI 无权更动');
-    expect(prompt).toContain('只用本回合明确列出的选项');
+    expect(prompt).toContain('以小镇实际返回的当轮选项为准');
     expect(prompt).toContain('不要空交 `door_step` 来问选项');
   });
 
@@ -1032,7 +1032,9 @@ describe('Fishbowl World', () => {
     await h.world.start(h.host);
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
     const [event] = h.push.mock.calls[0] as unknown as Parameters<WorldHost['pushDeferred']>;
-    expect(String(await event.render())).toContain('不要空交来问选项');
+    const rendered = String(await event.render());
+    expect(rendered).toContain('fishbowltown_look 查 {"turn_id":"ot_synthetic","topic":"玩的"}');
+    expect(rendered).toContain('不要用提交工具交 look 或空交来问选项');
     expect(h.requests.some(({ url }) => url === BASE + 'isle/look')).toBe(false);
     expect(h.requests.some(({ url }) => url.endsWith('/turns/ot_synthetic'))).toBe(false);
   });
@@ -1151,6 +1153,81 @@ describe('Fishbowl World', () => {
       expect(h.requests.filter(({ url }) => url.startsWith(BASE + 'turns/'))).toHaveLength(1);
     },
   );
+
+  it.each([
+    { operation: 'door_join', reply: 'ready', expected: 1 },
+    { operation: 'door', reply: 'ready', expected: 1 },
+    { operation: 'table', reply: 'ready', expected: 1 },
+    { operation: 'door_join', reply: 'waiting', expected: 0 },
+    { operation: 'door_join', reply: 'wrong game', expected: 0 },
+    { operation: 'door_join', reply: 'round arrives', expected: 0 },
+  ])('supplements the first round only when the $operation receipt confirms it is ready: $reply', async ({ operation, reply, expected }) => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const game = 'G5c836c04f3';
+    const reportedGame = reply === 'wrong game' ? 'G0123456789' : game;
+    const reason = reply === 'waiting' ? `报上名了：「半帆说书馆」${game}，现在 2/4，59 分钟后开赛（坐满马上开）。`
+      : `坐满了，开赛！「半帆说书馆」${reportedGame}：第 1 轮等你选：follow（顺着讲下去）；change（改个结局）；nitpick（挑刺重来）。写 {"do":"door_step","run":"${reportedGame}","choice":"选项 id"}`;
+    h.setSubmitResponse(body({ ok: true, receipt: { ok: true, state: 'done', reason } }));
+    const world = operation === 'door' ? { do: operation, spot: 's_26e4ee75' } : { do: operation, run: game };
+    const answer = JSON.stringify({ action: 'none', world });
+    expect(await h.world.tools()[0].handler({ turn_id: 'ot_synthetic', answer }, call)).toContain(reason);
+    if (reply === 'round arrives') {
+      const turnForFirstStep = turn();
+      turnForFirstStep.turn_id = 'ot_door_first';
+      turnForFirstStep.packet.messages[1].content = JSON.stringify({ 主题镇: {
+        等你回: [`轮到你：{"run":"${game}","status":"live","players":["例子…`],
+      } });
+      await h.deliverNextTurn(turnForFirstStep);
+      await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(2));
+    }
+    const calls = () => h.requests.filter(({ url }) => url === BASE + 'agency');
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(calls()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(calls()).toHaveLength(expected);
+    if (expected) expect(calls()[0].init?.body).toBe('{}');
+  });
+
+  it.each([
+    { why: 'wrong choice', ok: false, code: 'WORLD_REFUSED', reason: '没有「follow」这个选项。可以选：steady（稳稳游）；dash（猛冲一段）', delay: 10_000 },
+    { why: 'awaiting players', ok: true, code: 'OK', reason: '选好了（steady）。还等 2 条鱼，最晚 2 分钟后这一轮自动走', delay: 122_000 },
+    { why: 'unrelated refusal', ok: false, code: 'WORLD_REFUSED', reason: '这局不开放。', delay: undefined },
+  ])('requests a new turn based on the actual door receipt: $why', async ({ ok, code, reason, delay }) => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    h.setSubmitResponse(body({ ok: true, receipt: { ok, code, reason } }));
+    const answer = '{"action":"none","world":{"do":"door_step","run":"Gf605e6ca84","choice":"steady","say":"先稳稳走一步。"}}';
+    expect(await h.world.tools()[0].handler({ turn_id: 'ot_synthetic', answer }, call)).toContain(reason);
+    const pulls = () => h.requests.filter(({ url }) => url === BASE + 'agency');
+    await vi.advanceTimersByTimeAsync((delay ?? 150_000) - 1);
+    expect(pulls()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(pulls()).toHaveLength(delay ? 1 : 0);
+    const submissions = h.requests.filter(({ url }) => url.startsWith(BASE + 'turns/'));
+    expect(submissions).toHaveLength(1);
+    expect(JSON.parse(String(submissions[0].init?.body)).answer).toBe(answer);
+  });
+
+  it('merges overlapping settings saves and reads the latest wake preference when a queued turn renders', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    await Promise.all([
+      h.invoke('settings', 'saveSettings', [{ autoWakeMinutes: 30 }]),
+      h.invoke('settings', 'saveSettings', [{ phoneNotifyMode: 'manual' }]),
+    ]);
+    expect(await h.invoke('overview', 'status', [])).toMatchObject({
+      settings: { autoWakeMinutes: 30, phoneNotifyMode: 'manual' },
+    });
+    expect(String(await h.push.mock.calls[0][0].render())).toContain('〔扩展当前唤醒设置〕固定每 30 分钟');
+    await h.invoke('settings', 'saveSettings', [{ autoWakeMinutes: 0 }]);
+    expect(String(await h.push.mock.calls[0][0].render())).toContain('〔扩展当前唤醒设置〕由她依回合决定');
+  });
 
   it('never submits a late response', async () => {
     const h = harness(turn('game', Date.now() - 5));

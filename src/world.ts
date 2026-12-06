@@ -579,7 +579,9 @@ export class FishbowlWorld implements World {
             turn_id: turn.id, kind: turn.kind, deadline: turn.deadline / 1000, packet: turn.packet,
           }));
           const choiceGuide = this.hasTruncatedPlayerList(turn)
-            ? '「等你回」的参赛名单可能不完整。请查看本回合 hint 和其他选项；若仍缺 ID，只使用本回合允许的默认答法，否则跳过。不要空交来问选项。\n'
+            ? (turn.kind === 'agency'
+              ? `「等你回」的参赛名单可能不完整。若本回合仍缺选项 ID，可先用 ${LOOK.name} 查 {"turn_id":"${turn.id}","topic":"玩的"}；这是回合内只读查询。用当轮实际返回的选项；没查到就照当轮允许的默认答法，或如实说资料不足。不要用提交工具交 look 或空交来问选项。\n`
+              : '比赛资料可能截断。依本回合 hint 和已列出的选项回答；资料不足时只用本回合允许的默认答法。\n')
             : '';
           const deliveryKey = randomUUID();
           const reasons = Array.isArray(turn.packet.reasons) ? turn.packet.reasons : [];
@@ -615,6 +617,7 @@ export class FishbowlWorld implements World {
                 : competitionWake
                   ? '门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
                   : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n')
+                + (turn.kind === 'agency' ? `〔扩展当前唤醒设置〕${this.envPromptVars()['fishbowltown.autoWakeInterval']}。固定间隔用于普通自主回合。\n` : '')
                 + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content
                 + (turn.kind === 'agency' ? isleToolHint(guide + '\n' + content, true) : '') + resultGuide;
             run.host.pushDeferred({
@@ -671,7 +674,7 @@ export class FishbowlWorld implements World {
     const agencyAnswer: ObjectData | undefined = turn.kind === 'agency' && turn.reply.format === 'json'
       ? JSON.parse(result.answer) : undefined;
     const world = agencyAnswer?.world;
-    const doorStep = record(world) && world.do === 'door_step' ? world : undefined;
+    const doorStep = record(world) && world.do === 'door_step';
     turn.submitting = true;
     this.setRecentTurnStatus(run, turn.id, '处理中');
     const signal = caller ? AbortSignal.any([run.stop.signal, caller]) : run.stop.signal;
@@ -704,7 +707,7 @@ export class FishbowlWorld implements World {
             completed.summary = summarizeRecentTurn(turn, result.answer);
             completed.receipt = receiptOutcome(operation);
           }
-          if (doorStep) this.scheduleDoorWake(run, doorStep, operation);
+          if (record(world)) this.scheduleDoorWake(run, world, operation);
           if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, agencyAnswer, autoWakeMode, autoWakeMinutes);
           if (!result.proposal) {
             const receipt = summarizeReceipt(response, run.api);
@@ -833,22 +836,35 @@ export class FishbowlWorld implements World {
     run.doorWakeStatus = status;
   }
 
-  private scheduleDoorWake(run: Runtime, step: ObjectData, receipt: ObjectData | undefined): void {
-    if (run.stop.signal.aborted || typeof step.run !== 'string' || typeof step.choice !== 'string'
-      || !step.choice.trim() || receipt?.ok !== true || typeof receipt.reason !== 'string') return;
+  private scheduleDoorWake(run: Runtime, action: ObjectData, receipt: ObjectData | undefined): void {
+    const step = action.do === 'door_step';
+    const joining = action.do === 'door' || action.do === 'door_join' || action.do === 'table';
+    if (run.stop.signal.aborted || (!step && !joining) || typeof receipt?.reason !== 'string') return;
+    if (step && (typeof action.choice !== 'string' || !action.choice.trim())) return;
+    const rejectedChoice = step && receipt.ok === false && receipt.code === 'WORLD_REFUSED'
+      && /没[有这這].{0,160}[选選][项項][。.!！]?\s*可以[选選]/u.test(receipt.reason);
+    if (receipt.ok !== true && !rejectedChoice) return;
     const next = /\b(G[\da-f]+)\s*[:：]\s*第\s*(\d+)\s*[轮輪]等你[选選]\s*[:：]/iu.exec(receipt.reason);
     const ended = /\b(G[\da-f]+)\s*[:：]\s*[这這]一局已[经經][结結]束了[。！!\s]*$/iu.exec(receipt.reason);
-    const result = ended?.[1] === step.run;
-    if (next?.[1] !== step.run && !result) return;
-    const game = step.run;
+    const waitingForPlayers = step && receipt.ok === true
+      ? /^[选選]好了[（(][^）)]+[）)]。\s*[还還]等\s*\d+\s*[条條]鱼[，,]\s*最晚\s*(\d+)\s*(分钟|分鐘|秒)(?:后|後)\s*[这這]一[轮輪]自动走/u.exec(receipt.reason) : null;
+    const playerWait = waitingForPlayers ? Number(waitingForPlayers[1]) * (waitingForPlayers[2] === '秒' ? 1_000 : 60_000) : 0;
+    if (!Number.isSafeInteger(playerWait) || playerWait > 2_147_000_000) return;
+    const result = step && ended !== null && ended[1] === action.run;
+    if (joining && next?.[2] !== '1') return;
+    const game = result ? ended?.[1] : next?.[1] ?? ((rejectedChoice || waitingForPlayers) && typeof action.run === 'string'
+      && /^G[\da-f]+$/iu.test(action.run) ? action.run : undefined);
+    if (!game || (action.do !== 'door' && game !== action.run)) return;
     if (result) run.doorResultGame = game;
     if (run.manualWakeRetry) return;
     if ([...run.turns.values()].some((turn) => !turn.closed && turn.deadline > Date.now()
       && (result ? turn.kind === 'agency' : turn.doorGame === game || (turn.doorWake && !turn.doorGame)))) return;
     if (run.doorWake?.game === game && run.doorWake.result === result) return;
     this.cancelDoorWake(run);
-    const wait = Math.max(DOOR_WAKE_GRACE, run.phoneWakeAttemptAt + AGENCY_MIN_GAP + AGENCY_RETRY_MARGIN - Date.now());
-    const waiting = result ? '比赛已结束，等待结算。' : `第 ${next?.[2]} 轮等你选。`;
+    const wait = Math.max(DOOR_WAKE_GRACE, playerWait + (waitingForPlayers ? AGENCY_RETRY_MARGIN : 0),
+      run.phoneWakeAttemptAt + AGENCY_MIN_GAP + AGENCY_RETRY_MARGIN - Date.now());
+    const waiting = result ? '比赛已结束，等待结算。' : rejectedChoice ? '小镇已收卷但拒绝了选项，等待新回合。'
+      : waitingForPlayers ? '已选好，等待其他鱼出手。' : `第 ${next?.[2]} 轮等你选。`;
     run.doorWakeStatus = `${waiting}若 ${Math.ceil(wait / 1000)} 秒内没有新回合，会请小镇再叫一次。`;
     const pending = { game, result, timer: setTimeout(async () => {
       if (run.stop.signal.aborted) return;
@@ -1251,23 +1267,25 @@ export class FishbowlWorld implements World {
 
   private async saveSettings(run: Runtime, raw: unknown) {
     if (!record(raw)) return { ok: false, message: '设置格式无效。' };
-    const autoWakeMinutes = raw.autoWakeMinutes === null ? null
-      : Number.isInteger(raw.autoWakeMinutes) ? Math.max(5, Math.min(480, Number(raw.autoWakeMinutes)))
-        : run.state.current.settings.autoWakeMinutes ?? null;
-    const manualWakeMinutes = Number.isInteger(raw.manualWakeMinutes)
-      ? Math.max(5, Math.min(60, Number(raw.manualWakeMinutes)))
-      : run.state.current.settings.manualWakeMinutes ?? 5;
-    const jingyuPerDay = Number.isSafeInteger(raw.jingyuPerDay) && Number(raw.jingyuPerDay) >= 1
-      ? Number(raw.jingyuPerDay) : run.state.current.settings.jingyuPerDay ?? 10;
-    const phoneNotifyMode = raw.phoneNotifyMode === 'realtime' || raw.phoneNotifyMode === 'digest' || raw.phoneNotifyMode === 'manual'
-      ? raw.phoneNotifyMode : run.state.current.settings.phoneNotifyMode ?? 'digest';
-    const phoneDigestMinutes = Number.isInteger(raw.phoneDigestMinutes)
-      ? Math.max(1, Math.min(60, Number(raw.phoneDigestMinutes))) : run.state.current.settings.phoneDigestMinutes ?? 5;
-    const turnPrompt = run.api.redact(typeof raw.turnPrompt === 'string'
-      ? [...raw.turnPrompt].slice(0, 4_000).join('') : run.state.current.settings.turnPrompt ?? '');
-    const settings: WorldSettings = { autoWakeMinutes, manualWakeMinutes, jingyuPerDay, phoneNotifyMode, phoneDigestMinutes, turnPrompt };
     try {
-      await run.state.update((state) => ({ ...state, settings }));
+      await run.state.update((state) => {
+        const previous = state.settings;
+        const autoWakeMinutes = raw.autoWakeMinutes === null || raw.autoWakeMinutes === 0 ? null
+          : Number.isInteger(raw.autoWakeMinutes) ? Math.max(5, Math.min(480, Number(raw.autoWakeMinutes)))
+            : previous.autoWakeMinutes ?? null;
+        const manualWakeMinutes = Number.isInteger(raw.manualWakeMinutes)
+          ? Math.max(5, Math.min(60, Number(raw.manualWakeMinutes))) : previous.manualWakeMinutes ?? 5;
+        const jingyuPerDay = Number.isSafeInteger(raw.jingyuPerDay) && Number(raw.jingyuPerDay) >= 1
+          ? Number(raw.jingyuPerDay) : previous.jingyuPerDay ?? 10;
+        const phoneNotifyMode = raw.phoneNotifyMode === 'realtime' || raw.phoneNotifyMode === 'digest' || raw.phoneNotifyMode === 'manual'
+          ? raw.phoneNotifyMode : previous.phoneNotifyMode ?? 'digest';
+        const phoneDigestMinutes = Number.isInteger(raw.phoneDigestMinutes)
+          ? Math.max(1, Math.min(60, Number(raw.phoneDigestMinutes))) : previous.phoneDigestMinutes ?? 5;
+        const turnPrompt = run.api.redact(typeof raw.turnPrompt === 'string'
+          ? [...raw.turnPrompt].slice(0, 4_000).join('') : previous.turnPrompt ?? '');
+        return { ...state, settings: { autoWakeMinutes, manualWakeMinutes, jingyuPerDay, phoneNotifyMode, phoneDigestMinutes, turnPrompt } };
+      });
+      const settings = run.state.current.settings;
       this.promptSettings = settings;
       return { ok: true, message: '设置已储存；新的回合会使用更新后的提示与唤醒规则。', settings };
     } catch {
