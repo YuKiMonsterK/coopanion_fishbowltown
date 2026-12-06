@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
 import { albumText, gameRecordText, historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
-import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, type Consent, type TownReport, type WorldSettings } from './state.ts';
-import { parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
+import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
+import { isIslandScheduleTurn, parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
 
 const ID = 'fishbowltown';
@@ -113,7 +113,7 @@ type Runtime = {
   lastAgencyAt?: number;
   nextWakeAt?: number;
   nextWakeMinutes?: number;
-  nextWakeMode?: 'ai' | 'fixed';
+  nextWakeMode?: WakeMode;
   isleLookCalls: number[];
   overview?: {
     updatedAt: number; portraitUpdatedAt: number; personalUpdatedAt: number; status: ObjectData;
@@ -441,7 +441,7 @@ export class FishbowlWorld implements World {
           multiline: true,
         }, {
           name: 'fishbowltown.autoWakeInterval',
-          description: '自动唤醒设置。显示「由她依回合决定」代表 0／AI 自主模式，AI 可选 next_wake；显示「固定每 N 分钟」代表主人指定的固定间隔，AI 不能更改，扩展会以 N 覆盖答案中的 next_wake。',
+          description: '普通自主回合的自动唤醒设置。0 由她决定；固定设置只覆盖普通自主回合的 next_wake，小镇标记的岛上行程回合依原生规则安排。',
         }, {
           name: 'fishbowltown.manualWakeCooldown',
           description: '面板手动唤醒按钮的冷却时间。',
@@ -613,7 +613,7 @@ export class FishbowlWorld implements World {
       return { failed: true as const, text: '答案无效或超过传输大小限制。' };
     }
     const autoWakeMinutes = run.state.current.settings.autoWakeMinutes;
-    const autoWakeMode: 'ai' | 'fixed' = autoWakeMinutes == null ? 'ai' : 'fixed';
+    const autoWakeMode: WakeMode = isIslandScheduleTurn(turn) ? 'isle' : autoWakeMinutes == null ? 'ai' : 'fixed';
     const result = validateAnswer(turn, raw, autoWakeMinutes, suppliedFields);
     if ('error' in result) return { failed: true as const, text: run.api.redact(result.error) };
     const agencyAnswer: ObjectData | undefined = turn.kind === 'agency' && turn.reply.format === 'json'
@@ -652,7 +652,7 @@ export class FishbowlWorld implements World {
             completed.receipt = awaitsResult(receipt) ? '等待结果'
               : receipt?.ok === true ? '成功' : receipt?.ok === false ? '未成功' : '结果未确认';
           }
-          if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, result.answer, autoWakeMode, autoWakeMinutes);
+          if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, agencyAnswer, autoWakeMode, autoWakeMinutes);
           if (!result.proposal) {
             const receipt = summarizeReceipt(response, run.api);
             const lead = turn.kind === 'activity' || turn.kind === 'visit'
@@ -807,20 +807,25 @@ export class FishbowlWorld implements World {
     }
   }
 
-  private async recordAgencyWake(run: Runtime, turn: PendingTurn, answer: string, mode: 'ai' | 'fixed', fixedMinutes?: number | null): Promise<void> {
-    let minutes = mode === 'fixed' && fixedMinutes != null
-      ? Math.max(5, Math.min(480, Math.round(fixedMinutes))) : 120;
-    try {
-      const parsed: unknown = JSON.parse(answer);
-      if (mode === 'ai' && record(parsed) && typeof parsed.next_wake === 'number' && Number.isFinite(parsed.next_wake)) {
-        minutes = Math.max(5, Math.min(480, Math.round(parsed.next_wake)));
-      }
-    } catch { /* validated agency answers are JSON */ }
+  private async recordAgencyWake(run: Runtime, turn: PendingTurn, answer: ObjectData | undefined, mode: WakeMode, fixedMinutes?: number | null): Promise<void> {
+    const requested = answer?.next_wake;
+    let minutes: number | undefined = 120;
+    if (mode === 'fixed' && fixedMinutes != null) {
+      minutes = Math.max(5, Math.min(480, Math.round(fixedMinutes)));
+    } else if (mode === 'isle') {
+      const plan = record(answer?.wake) && record(answer.wake.plan) ? answer.wake.plan : answer?.plan;
+      const hasStops = record(plan) && Array.isArray(plan.stops) && plan.stops.length > 0;
+      minutes = !hasStops && typeof requested === 'number' && Number.isFinite(requested) && requested >= 5 && requested <= 480
+        ? Math.round(requested) : undefined;
+    } else if (typeof requested === 'number' && Number.isFinite(requested)) {
+      minutes = Math.max(5, Math.min(480, Math.round(requested)));
+    }
     const at = Date.now();
+    const nextWakeAt = minutes === undefined ? undefined : at + minutes * 60_000;
     run.lastAgencyAt = at;
     run.nextWakeMinutes = minutes;
     run.nextWakeMode = mode;
-    run.nextWakeAt = at + minutes * 60_000;
+    run.nextWakeAt = nextWakeAt;
     try {
       await run.state.update((state) => {
         const pending = state.pendingPhoneEvents ?? 0;
@@ -828,7 +833,7 @@ export class FishbowlWorld implements World {
         // A later phone event or a later agency submission may have arrived first.
         const remaining = Math.min(pending, sequence - (turn.phoneThrough ?? 0));
         return {
-          ...state, lastAgencyAt: at, nextWakeAt: at + minutes * 60_000,
+          ...state, lastAgencyAt: at, nextWakeAt,
           nextWakeMinutes: minutes, nextWakeMode: mode,
           pendingPhoneEvents: remaining,
           phonePendingSince: remaining > 0 ? state.phonePendingSince : undefined,

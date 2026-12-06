@@ -304,7 +304,7 @@ function mountPanel(ctx, page) {
         autoLabel.append(autoInput);
         const autoInfo = document.createElement('p');
         autoInfo.className = 'fb-muted';
-        autoInfo.textContent = '填 0 由她依回合决定；填 5–480 会固定间隔。';
+        autoInfo.textContent = '普通自主回合可填 0 让她决定，或填 5–480 固定间隔。岛上行程回合由小镇安排。';
         const manualLabel = document.createElement('label');
         manualLabel.textContent = '手动唤醒冷却（分钟）';
         const manualInput = document.createElement('input');
@@ -327,7 +327,7 @@ function mountPanel(ctx, page) {
         wakeFields.append(autoGroup, manualGroup);
         const wakeInfo = document.createElement('p');
         wakeInfo.className = 'fb-muted';
-        wakeInfo.textContent = '自动唤醒设置变更后会自动保存，并从下一个成功的自主决定回合生效；已排定的下次唤醒不会倒改。手动唤醒冷却只限制按钮，不会改变她的自动唤醒时间。';
+        wakeInfo.textContent = '自动唤醒设置会自动保存，从下一个成功交卷的普通自主回合生效。手动唤醒冷却只限制按钮。';
         const wakeSaveStatus = document.createElement('p');
         wakeSaveStatus.className = 'fb-muted';
         wakeSaveStatus.setAttribute('role', 'status');
@@ -979,7 +979,7 @@ export function describeRecentAction(turn) {
 export function formatWakeDisplay(data = {}) {
   const configured = Number.isInteger(data.settings?.autoWakeMinutes) && data.settings.autoWakeMinutes > 0
     ? data.settings.autoWakeMinutes : null;
-  const mode = data.nextWakeMode === 'ai' || data.nextWakeMode === 'fixed' ? data.nextWakeMode : undefined;
+  const mode = data.nextWakeMode;
   let scheduled = Number.isInteger(data.nextWakeMinutes) && data.nextWakeMinutes >= 5 && data.nextWakeMinutes <= 480
     ? data.nextWakeMinutes : undefined;
   if (scheduled === undefined && data.nextWakeAt && data.lastAgencyAt) {
@@ -989,7 +989,11 @@ export function formatWakeDisplay(data = {}) {
 
   let interval;
   let note;
-  if (configured !== null) {
+  if (mode === 'isle') {
+    interval = '岛上行程';
+    note = scheduled === undefined ? '小镇依岛上行程安排下次回合，目前没有可显示的时间。'
+      : `这次向小镇请求 ${scheduled} 分钟后唤醒，倒计时为估计。`;
+  } else if (configured !== null) {
     interval = `${configured} 分钟`;
     if (!data.nextWakeAt) {
       note = `固定设置 ${configured} 分钟；下一个成功回合交卷时开始调度。`;
@@ -1016,7 +1020,7 @@ export function formatWakeDisplay(data = {}) {
   const countdown = data.nextWakeAt
     ? typeof data.wakeInMs === 'number' && data.wakeInMs > 0
       ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分钟后` : '时间已到'
-    : '尚未排定';
+    : mode === 'isle' ? '由小镇安排' : '尚未排定';
   return { interval, note, countdown };
 }
 

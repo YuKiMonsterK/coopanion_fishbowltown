@@ -32,6 +32,12 @@ export type Proposal = { kind: 'world'; world: ObjectData }
   | { kind: 'agency'; answer: ObjectData };
 export type Decision = { answer: string; fields?: ObjectData; proposal?: Proposal; notice?: string } | { error: string };
 
+export function isIslandScheduleTurn(turn: Turn): boolean {
+  const { isle } = turn.packet;
+  return turn.kind === 'agency' && record(isle) && record(isle.ask)
+    && (isle.ask.type === 'plan' || isle.ask.type === 'wake');
+}
+
 function hintedAnswerFields(turn: Turn): Set<string> {
   const hint = typeof turn.reply.hint === 'string' ? turn.reply.hint : '';
   const fields = new Set<string>();
@@ -79,7 +85,7 @@ export function validateAnswer(turn: Turn, raw: string, autoWakeMinutes?: number
   // are sent exactly as the model chose them. Town validates and executes them.
   if (turn.kind === 'agency') {
     const answer = { ...value };
-    if (autoWakeMinutes !== null && autoWakeMinutes !== undefined) {
+    if (autoWakeMinutes !== null && autoWakeMinutes !== undefined && !isIslandScheduleTurn(turn)) {
       answer.next_wake = Math.max(5, Math.min(480, Math.round(autoWakeMinutes)));
     }
     return {

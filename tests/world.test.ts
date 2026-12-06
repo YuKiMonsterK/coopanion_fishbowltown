@@ -271,7 +271,7 @@ describe('Fishbowl World', () => {
     ]);
     expect(declaration.promptDocs?.[0].vars).toEqual([
       expect.objectContaining({ name: 'fishbowltown.ownerTurnPrompt', multiline: true }),
-      expect.objectContaining({ name: 'fishbowltown.autoWakeInterval', description: expect.stringContaining('AI 不能更改') }),
+      expect.objectContaining({ name: 'fishbowltown.autoWakeInterval', description: expect.stringContaining('只覆盖普通自主回合') }),
       expect.objectContaining({ name: 'fishbowltown.manualWakeCooldown' }),
       expect.objectContaining({ name: 'fishbowltown.jingyuPerDay' }),
       expect.objectContaining({ name: 'fishbowltown.phoneNotifyMode' }),
@@ -1009,7 +1009,9 @@ describe('Fishbowl World', () => {
     const saved = new StateFile(scratchDir, CODE);
     await saved.load();
     await saved.update((latest) => ({ ...latest, settings: { autoWakeMinutes: 45 } }));
-    const h = harness();
+    const value = turn();
+    Object.assign(value.packet, { reasons: ['wake'], isle: { ask: { type: 'business' } } });
+    const h = harness(value);
     await h.world.start(h.host);
     await vi.waitFor(() => expect(h.push).toHaveBeenCalled());
     const submit = h.world.tools()[0].handler;
@@ -1018,6 +1020,40 @@ describe('Fishbowl World', () => {
     expect(status).toMatchObject({ nextWakeMinutes: 45, nextWakeMode: 'fixed' });
     const posted = h.requests.find((item) => item.url.endsWith('/turns/ot_synthetic'))!;
     expect(JSON.parse(JSON.parse(String(posted.init?.body)).answer).next_wake).toBe(45);
+  });
+
+  it.each([
+    { type: 'plan', answer: { plan: { stops: [{ to: '码头' }], hours: 1 } }, minutes: undefined },
+    { type: 'wake', answer: { wake: { plan: { stops: [{ to: '广场' }] } }, next_wake: 6 }, minutes: undefined },
+    { type: 'wake', answer: { wake: { keep: true }, next_wake: 9 }, minutes: 9 },
+  ])('forwards native $type schedules and shows only a known wake estimate', async ({ type, answer, minutes }) => {
+    const state = new StateFile(scratchDir, CODE);
+    await state.load();
+    await state.update((latest) => ({
+      ...latest, settings: { autoWakeMinutes: 45 },
+      nextWakeAt: Date.now() + 45 * 60_000, nextWakeMinutes: 45, nextWakeMode: 'fixed',
+    }));
+    const value = turn();
+    Object.assign(value.packet, { isle: { ask: { type } } });
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const raw = JSON.stringify(answer);
+    expect(await h.world.tools()[0].handler({ turn_id: value.turn_id, answer: raw }, call)).toContain('交卷成功');
+    const post = h.requests.find((item) => item.url.endsWith('/turns/ot_synthetic'))!;
+    expect(JSON.parse(String(post.init?.body)).answer).toBe(raw);
+    const status = await h.invoke('overview', 'status', []);
+    expect(status).toMatchObject({
+      nextWakeMinutes: minutes, nextWakeMode: 'isle',
+      nextWakeAt: minutes === undefined ? undefined : expect.any(Number),
+      settings: { autoWakeMinutes: 45 },
+    });
+    expect(formatWakeDisplay(status)).toMatchObject({
+      interval: '岛上行程', countdown: minutes === undefined ? '由小镇安排' : '9 分钟后',
+    });
+    await state.load();
+    expect(state.current.nextWakeMode).toBe('isle');
+    expect(state.current.nextWakeMinutes).toBe(minutes);
   });
 
   it('saves AI mode immediately but leaves an already scheduled wake intact', async () => {

@@ -7,6 +7,7 @@ export type Consent = { id: string; with: string; round: string | number; name: 
 const REPORT_KINDS = ['outside_receipt', 'decided', 'outside_ghost'] as const;
 export const MAX_TOWN_REPORTS = 20;
 export type TownReport = { id: string; kind: typeof REPORT_KINDS[number]; text: string; ref?: string; ts?: number };
+export type WakeMode = 'ai' | 'fixed' | 'isle';
 export type WorldSettings = {
   autoWakeMinutes?: number | null;
   manualWakeMinutes?: number;
@@ -27,7 +28,7 @@ export type EventState = {
   lastAgencyAt?: number;
   nextWakeAt?: number;
   nextWakeMinutes?: number;
-  nextWakeMode?: 'ai' | 'fixed';
+  nextWakeMode?: WakeMode;
 };
 export function identifier(value: unknown): string | undefined {
   return typeof value === 'string' && /^[\w:-]{1,128}$/.test(value) ? value : undefined;
@@ -114,7 +115,8 @@ export class StateFile {
       nextWakeAt: typeof value.nextWakeAt === 'number' && Number.isFinite(value.nextWakeAt) ? value.nextWakeAt : undefined,
       nextWakeMinutes: Number.isInteger(value.nextWakeMinutes) && Number(value.nextWakeMinutes) >= 5 && Number(value.nextWakeMinutes) <= 480
         ? Number(value.nextWakeMinutes) : undefined,
-      nextWakeMode: value.nextWakeMode === 'ai' || value.nextWakeMode === 'fixed' ? value.nextWakeMode : undefined,
+      nextWakeMode: value.nextWakeMode === 'ai' || value.nextWakeMode === 'fixed' || value.nextWakeMode === 'isle'
+        ? value.nextWakeMode : undefined,
       settings: record(value.settings) ? {
         autoWakeMinutes: value.settings.autoWakeMinutes === null || Number.isInteger(value.settings.autoWakeMinutes)
           ? value.settings.autoWakeMinutes as number | null : undefined,
