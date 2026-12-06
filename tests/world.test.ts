@@ -7,7 +7,7 @@ import { dryMountWorld } from 'cortico/extensions/dry-mount.ts';
 import { checkDescribe } from 'cortico/extensions/describe-export.ts';
 import { fileURLToPath } from 'node:url';
 import { FISHBOWL } from '../src/definition.ts';
-import { FishbowlWorld, safeSpriteImageUrl, SUBMIT } from '../src/world.ts';
+import { FishbowlWorld, safeSpriteImageUrl, SUBMIT, summarizePersonalIsle } from '../src/world.ts';
 import { StateFile } from '../src/state.ts';
 // @ts-expect-error The browser panel is a JavaScript client bundle without a TypeScript declaration.
 import { describeRecentAction, formatIsleList, formatIsleResponse } from '../src/panel.js';
@@ -38,6 +38,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await world?.stop();
   world = undefined;
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await rm(scratchDir, { recursive: true, force: true });
 });
@@ -77,6 +78,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
     });
     if (route === 'isle/look') {
       const request = JSON.parse(String(init?.body ?? '{}')) as { topic?: string };
+      if (request.topic === '我的') return body({ text: '鲸币 993；饭票 ¥13.800；兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）；身份 外来的鱼；在 环岛小火车边上（约16米）；住 民宿（加铺）（不收钱）；我的习惯：还没写；串门：去她家敲门，她在家就进屋' });
       if (request.topic === '玩的') return body({ ok: true, topic: '玩的', run: 'G43bf88ce7c', choices: [{ id: 'c1', text: '走左邊' }] });
       return body({ text: '島上有一間小店', items: ['小店'] });
     }
@@ -153,9 +155,23 @@ describe('Fishbowl World', () => {
       .toBe('https://fishbowltown.com/town/api/outside/look/img/f_1/v2/full.webp');
     expect(safeSpriteImageUrl('https://fishbowltown.com/town/api/outside/look/img/f:1/v2/full.webp'))
       .toBe('https://fishbowltown.com/town/api/outside/look/img/f:1/v2/full.webp');
+    expect(safeSpriteImageUrl('https://fishbowltown.com/town/api/outside/look/img/f_1/2026-12-06T12%3A30%3A00/full.webp'))
+      .toBe('https://fishbowltown.com/town/api/outside/look/img/f_1/2026-12-06T12%3A30%3A00/full.webp');
     expect(safeSpriteImageUrl('http://fishbowltown.com/town/api/outside/look/img/f_1/v2/full.webp')).toBeUndefined();
     expect(safeSpriteImageUrl('https://evil.example/town/api/outside/look/img/f_1/v2/full.webp')).toBeUndefined();
     expect(safeSpriteImageUrl('https://fishbowltown.com/redirect?url=https://evil.example')).toBeUndefined();
+  });
+
+  it('keeps only useful personal island fields and drops habits and visit instructions', () => {
+    const summary = summarizePersonalIsle({ text: '鲸币 993；饭票 ¥13.800；兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）；身份 外来的鱼；在 环岛小火车边上（约16米）；住 民宿（加铺）（不收钱）；我的习惯：还没写；串门：去她家敲门，她在家就进屋' });
+    expect(summary).toEqual({
+      coin: '鲸币 993',
+      ticket: '饭票 ¥13.800',
+      exchangeRate: '兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）',
+      identity: '身份 外来的鱼',
+      location: '在 环岛小火车边上（约16米）',
+      residence: '住 民宿（加铺）（不收钱）',
+    });
   });
 
   it('cleans code examples from island status text while preserving the useful summary', () => {
@@ -276,12 +292,32 @@ describe('Fishbowl World', () => {
         name: '測試魚',
         full: 'https://fishbowltown.com/town/api/outside/look/img/f_synthetic/v2/full.webp',
       },
+      personal: {
+        coin: '鲸币 993', ticket: '饭票 ¥13.800',
+        exchangeRate: '兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）',
+        identity: '身份 外来的鱼', location: '在 环岛小火车边上（约16米）', residence: '住 民宿（加铺）（不收钱）',
+      },
     });
     expect(h.requests.some((item) => item.url === BASE + 'status')).toBe(true);
     const look = h.requests.find((item) => item.url === BASE + 'look');
     expect(look?.init?.method).toBe('GET');
     expect(new Headers(look?.init?.headers).get('Authorization')).toBe(`Bearer ${CODE}`);
-    expect(h.requests.some((item) => item.url === BASE + 'isle/look')).toBe(false);
+    const personal = h.requests.find((item) => item.url === BASE + 'isle/look');
+    expect(JSON.parse(String(personal?.init?.body))).toEqual({ topic: '我的' });
+  });
+
+  it('serves the approved public sprite as binary without sending TOWN_CODE to the image host', async () => {
+    let imageRequest: { url?: string; init?: RequestInit } | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      imageRequest = { url: String(url), init };
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/webp', 'Content-Length': '3' } });
+    }));
+    const h = harness();
+    await h.world.start(h.host);
+    const result = await h.invoke('overview', 'portraitImage', []) as { $binary?: { mime: string; base64: string } };
+    expect(result.$binary).toEqual({ mime: 'image/webp', base64: 'AQID' });
+    expect(imageRequest?.url).toBe('https://fishbowltown.com/town/api/outside/look/img/f_synthetic/v2/full.webp');
+    expect(new Headers(imageRequest?.init?.headers).has('Authorization')).toBe(false);
   });
 
   it('provides a read-only look tool and forwards the requested isle topic', async () => {
@@ -289,10 +325,23 @@ describe('Fishbowl World', () => {
     await h.world.start(h.host);
     const tool = h.world.tools().find((item) => item.name === 'fishbowltown_look')!;
     const result = await tool.handler({ topic: '我的', page: 2 }, call);
-    expect(result).toMatchObject({ text: expect.stringContaining('島上有一間小店') });
+    expect(result).toMatchObject({ text: expect.stringContaining('鲸币 993') });
     const request = h.requests.find((item) => item.url === BASE + 'isle/look')!;
     expect(request.init?.method).toBe('POST');
     expect(JSON.parse(String(request.init?.body))).toEqual({ topic: '我的', page: 2 });
+  });
+
+  it('corrects the Town receipt label from battle record to feed activity', async () => {
+    const h = harness();
+    h.setSubmitResponse(body({ ok: true, receipt: { fields: [{
+      field: 'note', state: 'noted', reason: '已记下，她的主人在主人页的「战绩」里看得到；不会广播给别的鱼',
+      }] } }));
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalled());
+    const submit = h.world.tools().find((item) => item.name === 'fishbowltown_submit')!.handler;
+    const result = await submit({ turn_id: 'ot_synthetic', answer: '{"action":"none","next_wake":20}' }, call);
+    expect(result).toContain('主人頁的「動態」');
+    expect(result).not.toContain('戰績');
   });
 
   it('submits world.do visit and documented phone messages with the agency answer', async () => {

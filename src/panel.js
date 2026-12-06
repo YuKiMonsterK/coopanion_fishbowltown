@@ -116,6 +116,13 @@ function mountPanel(ctx, page) {
           .fb-isle-no-portrait { margin:0; padding:24px; text-align:center; color:var(--fb-mute); }
           .fb-isle-info { min-width:0; }
           .fb-isle-status { font-size:1.12rem; font-weight:650; line-height:1.65; }
+          .fb-personal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:9px; margin-top:16px; }
+          .fb-personal-item { min-width:0; padding:12px 14px; border:1px solid var(--fb-line); border-radius:12px; background:var(--fb-pale); }
+          .fb-personal-item dt { color:var(--fb-mute); font-size:.83rem; margin-bottom:4px; }
+          .fb-personal-item dd { margin:0; font-weight:600; overflow-wrap:anywhere; }
+          .fb-phone-card { border-color:#c9e3e8; background:linear-gradient(120deg,#eff8fa,#fff); }
+          .fb-phone-card[data-state='pending'] { border-color:#e6d49f; background:linear-gradient(120deg,#fff8e9,#fff); }
+          .fb-phone-count { font-size:1.4rem; font-weight:700; margin:2px 0 6px !important; }
           @media (max-width:520px) { .fb-isle-content { grid-template-columns:minmax(0,1fr); } .fb-isle-portrait { min-height:180px; } .fb-isle-portrait img { height:min(70vw,300px); } }
           .fb [hidden] { display:none !important; }
           @media (max-width:760px) { .fb-grid > .fb-card, .fb-grid > .fb-card.fb-feature, .fb-grid > .fb-card.fb-connection-card, .fb-grid > .fb-card.fb-isle-card { grid-column:span 6 !important; } }
@@ -217,6 +224,14 @@ function mountPanel(ctx, page) {
         const pendingList = document.createElement('div');
         pendingList.className = 'fb-list fb-pending-list';
         pendingCard.append(pendingList);
+        const phoneUnreadCard = card('小手機未讀');
+        phoneUnreadCard.classList.add('fb-phone-card');
+        phoneUnreadCard.dataset.state = 'clear';
+        const phoneCountText = document.createElement('p');
+        phoneCountText.className = 'fb-phone-count';
+        const phoneNote = document.createElement('p');
+        phoneNote.className = 'fb-muted';
+        phoneUnreadCard.append(phoneCountText, phoneNote);
         const recentCard = card('最近回合');
         recentCard.classList.add('fb-wide');
         const recentList = document.createElement('div');
@@ -224,7 +239,7 @@ function mountPanel(ctx, page) {
         recentCard.append(recentList);
         statusCard.classList.add('fb-connection-card');
         for (const metric of [idleCard, nextWakeCard, balanceCard, ghostCard]) metric.classList.add('fb-metric');
-        overviewGrid.append(pendingCard, statusCard, idleCard, nextWakeCard, balanceCard, ghostCard, recentCard, accessCard);
+        overviewGrid.append(pendingCard, phoneUnreadCard, statusCard, idleCard, nextWakeCard, balanceCard, ghostCard, recentCard, accessCard);
         overviewPage.append(overviewGrid);
 
         const islePage = document.createElement('section');
@@ -246,7 +261,13 @@ function mountPanel(ctx, page) {
         isleStatus.className = 'fb-isle-status';
         const isleUpdated = document.createElement('p');
         isleUpdated.className = 'fb-muted';
-        isleInfo.append(isleStatus, isleUpdated);
+        const personalGrid = document.createElement('dl');
+        personalGrid.className = 'fb-personal-grid';
+        const personalEmpty = document.createElement('p');
+        personalEmpty.className = 'fb-muted';
+        personalEmpty.textContent = '魚缸目前沒有提供這些個人資料。';
+        personalGrid.append(personalEmpty);
+        isleInfo.append(isleStatus, isleUpdated, personalGrid);
         isleContent.append(islePortrait, isleInfo);
         isleCard.append(isleContent);
         isleGrid.append(isleCard);
@@ -408,6 +429,10 @@ function mountPanel(ctx, page) {
         let phoneSettingsDirty = false;
         let phoneSaveTimer;
         let accessCodeMessagePinned = false;
+        let portraitObjectUrl;
+        let portraitSource = '';
+        let portraitRequestSource = '';
+        ctx.own({ dispose() { if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl); } });
 
         async function call(method, args = []) {
           if (busy) return null;
@@ -432,17 +457,12 @@ function mountPanel(ctx, page) {
           const phoneCount = Number.isSafeInteger(data.pendingPhoneEvents) ? data.pendingPhoneEvents : 0;
           const total = consents.length + proposals.length;
           pendingCard.dataset.state = total ? 'pending' : 'clear';
-          pendingCount.textContent = total ? `${total} 項待確認` : phoneCount ? `沒有待確認 · ${phoneCount} 則小手機訊息待她查看` : '目前沒有待確認';
-          if (phoneCount > 0) {
-            const entry = document.createElement('article');
-            entry.className = 'fb-card';
-            const heading = document.createElement('h3');
-            heading.textContent = '小手機新訊息';
-            const desc = document.createElement('p');
-            desc.textContent = `${phoneCount} 則來訊尚未交給她查看；手動模式下可按上方「手動喚醒」。`;
-            entry.append(heading, desc);
-            pendingList.append(entry);
-          }
+          pendingCount.textContent = total ? `${total} 項待確認` : '目前沒有待確認';
+          phoneUnreadCard.dataset.state = phoneCount ? 'pending' : 'clear';
+          phoneCountText.textContent = `${phoneCount} 則`;
+          phoneNote.textContent = phoneCount
+            ? '尚未交給她查看；依設定的即時、摘要或手動模式處理。'
+            : '目前沒有未讀訊息。';
           for (const item of consents) {
             const entry = document.createElement('article');
             entry.className = 'fb-card';
@@ -621,25 +641,73 @@ function mountPanel(ctx, page) {
             isleStatus.textContent = isle.open === false ? '魚缸島目前未開放。' : '她目前不在島上。';
           }
           const updatedAt = Number(data.updatedAt);
+          const personalUpdatedAt = Number(data.personalUpdatedAt);
           isleUpdated.textContent = Number.isFinite(updatedAt) && updatedAt > 0
-            ? `更新於 ${new Date(updatedAt).toLocaleTimeString()}` : '尚未取得島上資料。';
+            ? `島況 ${new Date(updatedAt).toLocaleTimeString()} · 個人資料 ${Number.isFinite(personalUpdatedAt) && personalUpdatedAt > 0 ? new Date(personalUpdatedAt).toLocaleTimeString() : '尚未取得'}`
+            : '尚未取得島上資料。';
+          personalGrid.replaceChildren();
+          const personal = data.personal ?? {};
+          const personalLabels = [
+            ['coin', '鯨幣'], ['ticket', '飯票'], ['exchangeRate', '兌換所匯率'],
+            ['identity', '身份'], ['residence', '住處'], ['location', '位置'],
+          ];
+          for (const [key, label] of personalLabels) {
+            const value = personal[key];
+            if (typeof value !== 'string' || !value.trim()) continue;
+            const item = document.createElement('div');
+            item.className = 'fb-personal-item';
+            const term = document.createElement('dt');
+            term.textContent = label;
+            const definition = document.createElement('dd');
+            definition.textContent = value;
+            item.append(term, definition);
+            personalGrid.append(item);
+          }
+          if (!personalGrid.childElementCount) personalGrid.append(personalEmpty);
           const portraitUrl = typeof data.portrait?.full === 'string' ? data.portrait.full : '';
-          if (portraitUrl) {
-            const image = document.createElement('img');
-            image.src = portraitUrl;
-            image.alt = '她在魚缸島上的整套立繪';
-            image.loading = 'lazy';
-            image.referrerPolicy = 'no-referrer';
-            image.addEventListener('error', () => {
-              islePortrait.replaceChildren(portraitEmpty);
-              portraitEmpty.textContent = '立繪暫時無法載入；請稍後重新開啟此分頁。';
-            }, { once: true, signal: ctx.signal });
-            islePortrait.replaceChildren(image);
-          } else {
+          if (portraitUrl && portraitSource !== portraitUrl && portraitRequestSource !== portraitUrl) {
+            portraitRequestSource = portraitUrl;
+            portraitEmpty.textContent = '正在載入整套立繪…';
+            islePortrait.replaceChildren(portraitEmpty);
+            void ctx.invokeBinary('portraitImage').then((blob) => {
+              if (ctx.signal.aborted || portraitRequestSource !== portraitUrl) return;
+              portraitRequestSource = '';
+              if (blob.type !== 'image/webp' || !blob.size) {
+                portraitEmpty.textContent = '立繪圖片暫時無法載入。';
+                return;
+              }
+              if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
+              portraitObjectUrl = URL.createObjectURL(blob);
+              portraitSource = portraitUrl;
+              const image = document.createElement('img');
+              image.src = portraitObjectUrl;
+              image.alt = '她在魚缸島上的整套立繪';
+              image.addEventListener('error', () => {
+                if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
+                portraitObjectUrl = undefined;
+                portraitSource = '';
+                islePortrait.replaceChildren(portraitEmpty);
+                portraitEmpty.textContent = '立繪圖片暫時無法顯示。';
+              }, { once: true, signal: ctx.signal });
+              islePortrait.replaceChildren(image);
+            }).catch(() => {
+              if (ctx.signal.aborted || portraitRequestSource !== portraitUrl) return;
+              portraitRequestSource = '';
+              portraitEmpty.textContent = '立繪圖片暫時無法載入。';
+            });
+          } else if (!portraitUrl) {
+            if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
+            portraitObjectUrl = undefined;
+            portraitSource = '';
+            portraitRequestSource = '';
             portraitEmpty.textContent = isle.here === true
               ? '魚缸目前沒有提供可顯示的整套立繪。'
               : '她上島後，這裡會顯示魚缸提供的整套立繪。';
             islePortrait.replaceChildren(portraitEmpty);
+          } else if (portraitSource === portraitUrl) {
+            // Keep the existing object URL while the status and personal data refresh.
+          } else {
+            portraitEmpty.textContent = '正在載入整套立繪…';
           }
         }
 
