@@ -68,7 +68,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       id: 41, kind: 'heart_consent', data: { with: { fish_id: 'f_synthetic', name: '测试鱼' }, round: 2 },
     }, ...extraEvents] });
     if (route === 'status') return body({
-      status: 'online', now_line: '她正在小岛散步',
+      status: 'online', now_line: '她正在小岛散步', now_at: 1_800_000_000,
       isle: { open: true, here: true, hint: '天气晴朗' },
       piggy_yuan: '12.50', piggy_known: true,
       ghost_today: { n: 2, yuan: '0.04', not_charged: 1 },
@@ -144,7 +144,9 @@ describe('Fishbowl World', () => {
     expect(receipts).toMatchObject({ text: expect.stringContaining('1.00 元（上次读取）') });
     expect(await read({ kind: 'shop' }, call)).toMatchObject({ text: expect.stringContaining('库存偏低') });
     expect(await read({ kind: 'shop', spot: 's_test&limit=50' }, call)).toMatchObject({ failed: true });
-    expect(await read({ kind: 'jingyu', limit: 51 }, call)).toMatchObject({ failed: true });
+    expect(await read({ kind: 'jingyu', limit: 20 }, call)).toMatchObject({
+      failed: true, text: expect.stringContaining('请省略 limit'),
+    });
     expect(await read({ kind: 'receipts', limit: 51 }, call)).toMatchObject({ failed: true });
     const reads = h.requests.filter(({ url }) => !url.includes('turns?') && !url.includes('events?'));
     expect(reads.map(({ url, init }) => [url.slice(BASE.length), init?.method])).toEqual([
@@ -170,9 +172,12 @@ describe('Fishbowl World', () => {
     expect(dialogue).toMatchObject({ text: expect.stringContaining('结果：见面结束') });
     expect(JSON.stringify(dialogue)).not.toContain(CODE);
     expect(await read({ kind: 'visits', visit_id: '../spending' }, call)).toMatchObject({ failed: true });
+    const status = await read({ kind: 'status' }, call);
+    expect(status).toMatchObject({ text: expect.stringContaining('她正在小岛散步') });
+    expect(status).toMatchObject({ text: expect.stringContaining(new Date(1_800_000_000_000).toISOString()) });
     expect(h.requests.filter(({ url }) => !url.includes('turns?') && !url.includes('events?'))
       .map(({ url, init }) => [url.slice(BASE.length), init?.method])).toEqual([
-      ['spending', 'GET'], ['visits?limit=1', 'GET'], ['visits/vs_example', 'GET'],
+      ['spending', 'GET'], ['visits?limit=1', 'GET'], ['visits/vs_example', 'GET'], ['status', 'GET'],
     ]);
   });
 
@@ -712,9 +717,9 @@ describe('Fishbowl World', () => {
     },
   );
 
-  it('flags a truncated competition turn without querying the unavailable competition topic', async () => {
+  it.each(['…', ''])('flags a truncated player list ending in %j without another query', async (ending) => {
     const value = turn();
-    value.packet.messages[1].content = '等你回：\n轮到你：{"run":"Ge04ca2c355","players":["第一位","第二位…\n醒来看「你在的比赛」';
+    value.packet.messages[1].content = `等你回：\n轮到你：{"run":"Ge04ca2c355","players":["第一位","第二位${ending}\n醒来看「你在的比赛」`;
     const h = harness(value);
     await h.world.start(h.host);
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));

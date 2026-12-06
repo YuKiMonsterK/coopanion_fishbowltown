@@ -14,7 +14,7 @@ export const FISHBOWL: WorldDefinition<Config> = {
     tools: describeTools([SUBMIT, LOOK, RECORDS], {
       [SUBMIT.name]: '提交一个仍有效的鱼缸回合答案。',
       [LOOK.name]: '只读查询岛上信息或操作指南。',
-      [RECORDS.name]: '只读查询鲸遇、最近回执、自己的店账、花费或串门记录。',
+      [RECORDS.name]: '只读查询鲸遇、最近回执、自己的店账、花费、串门或岛上近况。',
     }),
     // Runtime uses `preempt` for time-critical game/build turns and `flush`
     // for the remaining turns, so the self-description leaves trigger open.

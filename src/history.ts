@@ -11,6 +11,19 @@ export function historyTimestamp(seconds: unknown): string | undefined {
   if (Number.isFinite(date.getTime())) return date.toISOString();
 }
 
+export function townStatusText(data: ObjectData): string | undefined {
+  const position = textField(data.now_line, 500);
+  const state = textField(data.outside_state) ?? textField(data.status);
+  const nowAt = historyTimestamp(data.now_at);
+  const isle = record(data.isle) ? data.isle : undefined;
+  return [
+    position ? `小镇近况（${nowAt ? `小镇记录于 ${nowAt}` : '小镇未提供记录时间'}）：${position}` : undefined,
+    state ? `小镇状态：${state}` : undefined,
+    isle?.here === true ? '小镇显示她在岛上。' : isle?.here === false ? '小镇显示她还不在岛上。' : undefined,
+    isle?.open === false ? '小镇显示鱼缸岛未开放。' : undefined,
+  ].filter(Boolean).join('\n') || undefined;
+}
+
 function textField(value: unknown, max = 160): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
 }

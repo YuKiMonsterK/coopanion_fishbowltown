@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
-import { historyTimestamp, spendingText, visitDialogueText, visitsText } from './history.ts';
+import { historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
 import { eventConsent, identifier, StateFile, type Consent, type WorldSettings } from './state.ts';
 import { parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
@@ -51,14 +51,14 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
 const JINGYU_SECTIONS = ['feed', 'messages', 'people', 'me', 'all'];
 export const RECORDS: Omit<ToolDef, 'handler'> = {
   name: ID + '_records',
-  description: '主人问起时，只读查询鲸遇、最近回执、自己的店账、花费或串门记录。查询不会发消息、唤醒或提交动作。',
+  description: '主人问起或你需核对操作、花费或当前情况时，只读查询鲸遇、最近回执、自己的店账、花费、串门或岛上近况。查询不会发消息、唤醒或提交动作。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
-      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits'] },
+      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits', 'status'] },
       section: { type: 'string', enum: JINGYU_SECTIONS, description: '仅鲸遇：默认 feed（动态）。messages 查消息，people 查可以认识的鱼，me 查自己的资料，all 查全部。' },
-      limit: { type: 'integer', minimum: 1, maximum: 50, description: '仅最近回执或串门列表：默认 10 笔。' },
+      limit: { type: 'integer', minimum: 1, maximum: 50, description: '仅 kind=receipts 或未填写 visit_id 的 kind=visits 使用，默认 10 笔。其他查询（包括鲸遇）省略。' },
       spot: { type: 'string', minLength: 1, maxLength: 80, description: '仅店账：填她自己店的店号，省略由小镇选店。' },
       visit_id: { type: 'string', minLength: 1, maxLength: 128, description: '仅串门：填列表返回的编号可查那一次的对话；省略则查最近串门列表。' },
     },
@@ -578,7 +578,7 @@ export class FishbowlWorld implements World {
             ? run.api.redact('岛上当前局的选项（按本回合 hint 使用 ID）：'
               + JSON.stringify(choices) + '\n')
             : packet.competition_options_truncated === true
-              ? '小镇送来的「等你回」在参赛名单处截断。请检查原回合是否另有明确选项；若仍缺 ID，跳过本步选择，保留 turn_id 供排查。不要空交来问选项。\n'
+              ? '小镇送来的「等你回」在参赛名单处截断。先查看本回合的 hint 或结构化选项；若仍缺 ID，只使用本回合明确允许的默认答法，否则跳过本步。不要空交来问选项。\n'
               : '';
           const deliveryKey = randomUUID();
           const reasons = Array.isArray(turn.packet.reasons) ? turn.packet.reasons : [];
@@ -830,7 +830,8 @@ export class FishbowlWorld implements World {
   private async enrichDoorChoices(run: Runtime, turn: Turn): Promise<ObjectData> {
     const packet = turn.packet;
     if (turn.kind !== 'game' && turn.kind !== 'agency') return packet;
-    const hasNativeChoices = Array.isArray(packet.choices) && packet.choices.length > 0;
+    const hasNativeChoices = (Array.isArray(packet.choices) && packet.choices.length > 0)
+      || (record(packet.isle_choices) && Array.isArray(packet.isle_choices.choices) && packet.isle_choices.choices.length > 0);
     const messages = Array.isArray(packet.messages) ? packet.messages : [];
     const lines = [packet.isle, ...messages].flatMap((part) => {
       if (typeof part === 'string') return part.split(/\r?\n/u);
@@ -855,7 +856,10 @@ export class FishbowlWorld implements World {
     const cached = waitingRun ? run.doorReceiptChoices.get(waitingRun) : undefined;
     for (const id of waitingIds) run.doorReceiptChoices.delete(id);
     if (hasNativeChoices) return packet;
-    if (waiting.some((line) => /(?:players|玩家|参赛名单).*?(?:…|\.\.\.)/iu.test(line))) {
+    const truncated = packet.competition_options_truncated === true || waiting.some((line) =>
+      /(?:players|玩家|参赛名单).*?(?:…|\.\.\.)/iu.test(line)
+      || /(?:players|玩家|参赛名单)[^[\]]*\[[^\]]*$/iu.test(line));
+    if (truncated) {
       if (cached) {
         // A carried list can be offered only once, to the first waiting turn after the receipt.
         const rounds = waiting.flatMap((line) => [...line.matchAll(/第\s*(\d+)\s*[轮輪]/gu)].map((match) => Number(match[1])));
@@ -921,9 +925,11 @@ export class FishbowlWorld implements World {
     if (!run) return fail('鱼缸岛尚未连接。');
     const { kind, section, limit, spot, visit_id: visitId } = args;
     if ((kind !== 'jingyu' && section !== undefined) || (kind !== 'shop' && spot !== undefined)
-      || (kind !== 'visits' && visitId !== undefined)
-      || (limit !== undefined && kind !== 'receipts' && (kind !== 'visits' || visitId !== undefined))) {
+      || (kind !== 'visits' && visitId !== undefined)) {
       return fail('查询参数和资料类型不符。');
+    }
+    if (limit !== undefined && kind !== 'receipts' && (kind !== 'visits' || visitId !== undefined)) {
+      return fail('limit 仅适用于最近回执或串门列表，请省略 limit 后再查询。');
     }
     if (limit !== undefined && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50)) {
       return fail('查询笔数必须是 1 到 50 的整数。');
@@ -948,8 +954,10 @@ export class FishbowlWorld implements World {
       const id = identifier(visitId);
       if (visitId !== undefined && !id) return fail('串门编号无效，请使用最近串门列表里的编号。');
       route = id ? 'visits/' + encodeURIComponent(id) : 'visits?' + new URLSearchParams({ limit: String(limit ?? 10) });
+    } else if (kind === 'status') {
+      route = 'status';
     } else {
-      return fail('请选择鲸遇、最近回执、店账、花费或串门。');
+      return fail('请选择鲸遇、最近回执、店账、花费、串门或岛上近况。');
     }
 
     try {
@@ -967,6 +975,8 @@ export class FishbowlWorld implements World {
         text = spendingText(data);
       } else if (kind === 'visits') {
         text = visitId === undefined ? visitsText(data, Number(limit ?? 10)) : visitDialogueText(data);
+      } else if (kind === 'status') {
+        text = townStatusText(data);
       } else if (Array.isArray(data.receipts)) {
         if (!data.receipts.length) text = '小镇尚无最近回执。';
         else if (data.receipts.every(record)) {
