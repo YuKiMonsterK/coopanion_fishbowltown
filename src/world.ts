@@ -786,7 +786,7 @@ export class FishbowlWorld implements World {
     });
     return lines.some((line, index) => /[轮輪]到你|等你回/u.test(line)
       && lines.slice(index, index + 2).some((text) =>
-        /(?:players|玩家|参赛名单)[^\[\]]*\[[^\]]*$/iu.test(text)));
+        /(?:players|玩家|参赛名单)[^\[\]]*\[(?:[^\]]*$|\s*\\"[^\]]*(?:…|\.\.\.)"\s*\]\s*[,}])/iu.test(text)));
   }
 
   private async isleLook(run: Runtime | undefined, args: unknown, signal?: AbortSignal, timeout = 10_000) {

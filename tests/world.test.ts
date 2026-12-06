@@ -741,6 +741,21 @@ describe('Fishbowl World', () => {
     expect(h.requests.some(({ url }) => url.endsWith('/turns/ot_synthetic'))).toBe(false);
   });
 
+  it('flags an embedded player list cut before the rest of the situation', async () => {
+    const value = turn();
+    const live = JSON.stringify({ run: 'G485692a153', players: ['第一位', '白'] });
+    const cut = '轮到你：' + live.slice(0, live.indexOf('白') + 1) + '…';
+    value.packet.messages[1].content = JSON.stringify({ 等你回: [cut], 变了: ['比赛开赛了'] });
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const rendered = String(await h.push.mock.calls[0][0].render());
+    expect(rendered).toContain('参赛名单可能不完整');
+    expect(rendered).toContain('白…');
+    expect(rendered).toContain('变了');
+    expect(h.requests.some(({ url }) => url === BASE + 'isle/look')).toBe(false);
+  });
+
   it('does not import game choices from a previous receipt into the next round', async () => {
     const h = harness();
     await h.world.start(h.host);
