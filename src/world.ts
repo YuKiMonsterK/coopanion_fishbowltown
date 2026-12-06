@@ -66,7 +66,7 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
 const JINGYU_SECTIONS = ['feed', 'messages', 'people', 'me', 'all'];
 export const RECORDS: Omit<ToolDef, 'handler'> = {
   name: ID + '_records',
-  description: '只读查询鲸遇、最近回执、店账、花费、串门、战绩、小镇回报、相册、一周记录、房间礼物或岛上近况。查询不会发消息、唤醒或提交动作。',
+  description: '主人问起或自己需要核对时，查询鲸遇、回执、店账、花费、串门、战绩、小镇回报、相册、一周记录、房间礼物或岛上近况。只读，不发消息、不唤醒、不花钱。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
@@ -596,7 +596,8 @@ export class FishbowlWorld implements World {
           const content = run.api.redact(JSON.stringify({
             turn_id: turn.id, kind: turn.kind, deadline: turn.deadline / 1000, packet: turn.packet,
           }));
-          const choiceGuide = this.hasTruncatedPlayerList(turn)
+          const optionsTruncated = this.hasTruncatedPlayerList(turn);
+          const choiceGuide = optionsTruncated
             ? (turn.kind === 'agency'
               ? `「等你回」的参赛名单可能不完整。若本回合仍缺选项 ID，可先用 ${LOOK.name} 查 {"turn_id":"${turn.id}","topic":"玩的"}；这是回合内只读查询。用当轮实际返回的选项；没查到就照当轮允许的默认答法，或如实说资料不足。不要用提交工具交 look 或空交来问选项。\n`
               : '比赛资料可能截断。依本回合 hint 和已列出的选项回答；资料不足时只用本回合允许的默认答法。\n')
@@ -629,14 +630,14 @@ export class FishbowlWorld implements World {
             const resultGuide = resultGame
               ? `\n请核对小镇本回合「变了」里是否有门后比赛 ${resultGame} 的整局结果；按小镇实际给的名次或分数转述。没有这些资料时，说明目前只知道已结束。`
               : '';
-            const render = (guide = '') => signal.aborted || turn.deadline <= Date.now() ? null
+            const render = (guide = '', choiceRead = '') => signal.aborted || turn.deadline <= Date.now() ? null
               : (turn.kind === 'game'
                 ? '鱼缸岛即时游戏。读本步 hint 和回合内的合法选项；需要 ID 时请照抄，勿猜。按期限立即用 fishbowltown_submit 回答。\n'
                 : competitionWake
                   ? '门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
                   : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n')
                 + (turn.kind === 'agency' ? `〔扩展当前唤醒设置〕${this.envPromptVars()['fishbowltown.autoWakeInterval']}。固定间隔用于普通自主回合。\n` : '')
-                + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content
+                + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content + choiceRead
                 + (turn.kind === 'agency' ? isleToolHint(guide + '\n' + content, true) : '') + resultGuide;
             run.host.pushDeferred({
               type: TURN_EVENT,
@@ -645,8 +646,14 @@ export class FishbowlWorld implements World {
               meta: { fishbowlDeliveryKey: deliveryKey },
               render: () => {
                 const guide = rulesVersion && run.isleRules?.version === rulesVersion ? run.isleRules.text : '';
+                if (turn.kind === 'agency' && competitionWake && optionsTruncated
+                  && !signal.aborted && turn.deadline - Date.now() > 4_000) {
+                  return this.isleLook(run, { topic: '玩的', turn_id: turn.id }, signal, 1_500).then((result) =>
+                    render(guide, 'failed' in result || !result.text.trim() ? ''
+                      : '\n〔小镇对本回合「玩的」的只读回覆〕\n' + result.text));
+                }
                 if (guide || urgent || !rules || turn.deadline - Date.now() <= 4_000) return render(guide);
-                return rules.then(render);
+                return rules.then((guide) => render(guide));
               },
               }, { trigger: urgent ? 'preempt' : 'flush' });
             if (resultGame) run.doorResultGame = undefined;
@@ -1096,6 +1103,9 @@ export class FishbowlWorld implements World {
       const limits = turn ? shopProgramLimits(turn) : undefined;
       const guideVerb = typeof verb === 'string' ? verb.trim() : '';
       const programGuide = ['写程序', 'sdk', 'code', '开店 开张', '开店 3', '开店全文'].includes(guideVerb);
+      const shopOpeningGuide = topic.trim() === '怎么做' && ['开店', '开店 开张', '开店 3', '开店全文', 'open'].includes(guideVerb)
+        ? '\n核对开张编号：按天租铺（包括主人代租）先按租赁楼层查对应的 L- 地号，填写 open.lot；整栋出租的 U- 单元填 open.unit。仅有 B- 楼层号时，先查「我的」或小镇的租赁通知和地块资料。'
+        : '';
       const limitHint = limits && topic.trim() === '怎么做' && programGuide
         ? `\n本回合提交店铺程序时，程序（code / rules）最多 ${limits.code} 字，整份 JSON 最多 ${limits.total} 字。普通操作仍按本回合原字数上限。`
         : '';
@@ -1106,7 +1116,7 @@ export class FishbowlWorld implements World {
         : '';
       return {
         data: JSON.parse(run.api.redact(JSON.stringify(result))) as ObjectData,
-        text: text + isleToolHint(text, Boolean(turn)) + limitHint + nextPage,
+        text: text + isleToolHint(text, Boolean(turn)) + shopOpeningGuide + limitHint + nextPage,
       };
     } catch (error) {
       if (!(error instanceof TownError)) return fail('逛岛查询暂时失败。');

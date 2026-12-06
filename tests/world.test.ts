@@ -51,6 +51,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
   let sent = false;
   let nextPoll: ((response: Response) => void) | undefined;
   let submitResponse = body({ ok: true });
+  let isleReadResponse = body({ ok: true, text: '当前回合可查的岛上资料。' });
   let roomUnavailable = false;
   const wakeResponses: Response[] = [];
   let extraEvents: unknown[] = [];
@@ -108,7 +109,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       social: { visits_received: 1 },
       recent_receipts: [{ ok: true, state: 'knocking', reason: '仍在敲门' }],
     });
-    if (route === 'isle/read') return body({ ok: true, text: '当前回合可查的岛上资料。' });
+    if (route === 'isle/read') return isleReadResponse.clone();
     if (route === 'week?days=7') return body({
       treats: [{ from: { name: '阿鲸' }, item: '白茶', mine: false }],
       gifts_in: [{ from: '小鲸', item: '明信片' }], gifts_out: [], album: [{ item_id: 'al_week' }],
@@ -160,6 +161,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
   return {
     world, host, push, requests, invoke: world.webUi().invoke!,
     setSubmitResponse: (value: Response) => { submitResponse = value; },
+    setIsleReadResponse: (value: Response) => { isleReadResponse = value; },
     setRoomUnavailable: () => { roomUnavailable = true; },
     queueWakeResponses: (...values: Response[]) => { wakeResponses.push(...values); },
     deliverPollResponse,
@@ -1117,6 +1119,27 @@ describe('Fishbowl World', () => {
     expect(h.requests.some(({ url }) => url === BASE + 'isle/look')).toBe(false);
   });
 
+  it.each([true, false])('uses a turn-scoped read for a truncated active match (read available: %s)', async (available) => {
+    const value = turn();
+    value.packet.messages[1].content = JSON.stringify({ 等你回: [
+      '轮到你：{"run":"Gf605e6ca84","status":"live","players":["白团","深海摸…',
+    ] });
+    const h = harness(value);
+    const choices = 'Gf605e6ca84：本轮可以选 steady（稳稳游）、dash（猛冲一段）';
+    h.setIsleReadResponse(available ? body({ ok: true, text: choices }) : body({ ok: false, text: '查询暂不可用' }));
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const rendered = String(await h.push.mock.calls[0][0].render());
+    expect(rendered).toContain('fishbowltown_look 查 {"turn_id":"ot_synthetic","topic":"玩的"}');
+    if (available) expect(rendered).toContain(choices);
+    else expect(rendered).not.toContain('小镇对本回合「玩的」的只读回覆');
+    const reads = h.requests.filter(({ url }) => url === BASE + 'isle/read');
+    expect(reads).toHaveLength(1);
+    expect(JSON.parse(String(reads[0].init?.body))).toEqual({ turn: value.turn_id, read: { topic: '玩的', do: 'look' } });
+    expect(h.requests.filter(({ url }) => url === BASE + 'turns/' + value.turn_id)).toHaveLength(0);
+    expect(await h.world.tools()[0].handler({ turn_id: value.turn_id, answer: '{"action":"none"}' }, call)).toContain('交卷成功');
+  });
+
   it('forwards the door choice to Town even when the incoming description was truncated', async () => {
     const value = turn();
     value.packet.messages[1].content = JSON.stringify({
@@ -1300,9 +1323,9 @@ describe('Fishbowl World', () => {
     await h.world.start(h.host);
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
     const read = h.world.tools().find((item) => item.name === 'fishbowltown_look')!.handler;
-    expect(await read({ turn_id: value.turn_id, topic: '怎么做', verb: '开店 开张' }, call)).toMatchObject({
-      text: expect.stringMatching(/code \/ rules.*16000.*24000/),
-    });
+    const openingGuide = await read({ turn_id: value.turn_id, topic: '怎么做', verb: '开店 开张' }, call);
+    expect(openingGuide).toMatchObject({ text: expect.stringMatching(/code \/ rules.*16000.*24000/) });
+    expect(openingGuide).toMatchObject({ text: expect.stringMatching(/主人代租.*L- 地号.*open\.lot.*U- 单元填 open\.unit/) });
     expect(h.requests.some(({ url }) => url.endsWith('/turns/ot_synthetic'))).toBe(false);
     const submit = h.world.tools()[0].handler;
     const answer = (code: string) => JSON.stringify({ action: 'none', world: { do: 'open', mode: 'own', lot: 'L-1001', code } });
