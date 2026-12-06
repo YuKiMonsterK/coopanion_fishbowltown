@@ -190,9 +190,7 @@ function mountPanel(ctx, page) {
         idleCard.append(idleText, idleNote);
         const nextWakeCard = card('下次喚醒');
         const nextWakeText = document.createElement('p');
-        const nextWakeNote = document.createElement('p');
-        nextWakeNote.className = 'fb-muted';
-        nextWakeCard.append(nextWakeText, nextWakeNote);
+        nextWakeCard.append(nextWakeText);
         const balanceCard = card('餘額');
         balanceCard.classList.add('fb-feature');
         const balanceText = document.createElement('p');
@@ -574,28 +572,10 @@ function mountPanel(ctx, page) {
             statusText.className = data.status === '已連線' ? 'fb-good' : 'fb-bad';
             statusText.classList.add('fb-connection');
             if (page === 'overview') {
-              idleText.textContent = typeof data.idleForMs === 'number'
-                ? elapsedText(data.idleForMs) : '尚無自主決定回合紀錄';
-              if (data.lastAgencyAt) idleNote.textContent = `上次交卷：${new Date(data.lastAgencyAt).toLocaleString()}`;
-              nextWakeText.textContent = data.nextWakeAt
-                ? data.wakeInMs > 0 ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分鐘後` : '時間已到'
-                : '尚未排定';
-              const activeAutoMinutes = data.settings?.autoWakeMinutes;
-              const scheduledMinutes = data.nextWakeMinutes;
-              const currentMode = activeAutoMinutes == null ? 'ai' : 'fixed';
-              if (!data.nextWakeAt) {
-                nextWakeNote.textContent = '取得自主決定回合並成功交卷後，會顯示她安排的時間。';
-              } else if (data.nextWakeMode === 'ai' || data.nextWakeMode === 'fixed') {
-                nextWakeNote.textContent = data.nextWakeMode === 'ai'
-                  ? `這次由 AI 選擇 ${scheduledMinutes ?? '未知'} 分鐘後再醒。`
-                  : `這次由固定間隔 ${scheduledMinutes ?? '未知'} 分鐘排定。`;
-                if (data.nextWakeMode !== currentMode
-                  || (currentMode === 'fixed' && scheduledMinutes !== activeAutoMinutes)) {
-                  nextWakeNote.textContent += '目前設定已更改，下一個成功回合才生效；此倒數維持原排程。';
-                }
-              } else {
-                nextWakeNote.textContent = '這是既有排程；目前設定會在下一個成功回合生效。';
-              }
+              const wakeDisplay = formatWakeDisplay(data);
+              idleText.textContent = wakeDisplay.interval;
+              idleNote.textContent = wakeDisplay.note;
+              nextWakeText.textContent = wakeDisplay.countdown;
             }
             wake.disabled = data.status !== '已連線' || data.wakeAfter > 0;
             wake.textContent = data.wakeAfter > 0
@@ -929,6 +909,50 @@ export function describeRecentAction(turn) {
   return `決定${label}。`;
 }
 
+export function formatWakeDisplay(data = {}) {
+  const configured = Number.isInteger(data.settings?.autoWakeMinutes) && data.settings.autoWakeMinutes > 0
+    ? data.settings.autoWakeMinutes : null;
+  const mode = data.nextWakeMode === 'ai' || data.nextWakeMode === 'fixed' ? data.nextWakeMode : undefined;
+  let scheduled = Number.isInteger(data.nextWakeMinutes) && data.nextWakeMinutes >= 5 && data.nextWakeMinutes <= 480
+    ? data.nextWakeMinutes : undefined;
+  if (scheduled === undefined && data.nextWakeAt && data.lastAgencyAt) {
+    const inferred = Math.round((data.nextWakeAt - data.lastAgencyAt) / 60_000);
+    if (Number.isFinite(inferred) && inferred > 0) scheduled = inferred;
+  }
+
+  let interval;
+  let note;
+  if (configured !== null) {
+    interval = `${configured} 分鐘`;
+    if (!data.nextWakeAt) {
+      note = `固定設定 ${configured} 分鐘；下一個成功回合交卷時開始排程。`;
+    } else if (mode === 'fixed' && scheduled === configured) {
+      note = `固定 ${configured} 分鐘；AI 回覆其他時間時，擴展會以這個設定送交小鎮。`;
+    } else {
+      const previous = scheduled === undefined ? '既有' : mode === 'ai' ? `AI 選的 ${scheduled} 分鐘` : mode === 'fixed' ? `固定的 ${scheduled} 分鐘` : `既有 ${scheduled} 分鐘`;
+      note = `目前固定設定 ${configured} 分鐘；這次倒數仍是${previous}排程，下一個成功回合才套用新設定。`;
+    }
+  } else if (mode === 'ai' && scheduled !== undefined) {
+    interval = `${scheduled} 分鐘`;
+    note = `這次由 AI 選擇 ${scheduled} 分鐘後再醒。`;
+  } else if (mode === 'fixed' && scheduled !== undefined) {
+    interval = '由 AI 決定';
+    note = `目前已改為由 AI 決定；這次倒數仍按固定 ${scheduled} 分鐘排定，下一個成功回合才由 AI 選時間。`;
+  } else if (scheduled !== undefined) {
+    interval = '由 AI 決定';
+    note = `目前倒數約 ${scheduled} 分鐘；舊排程來源未記錄，之後的設定會在下一個成功回合生效。`;
+  } else {
+    interval = '由 AI 決定';
+    note = '取得自主決定回合並成功交卷後，會顯示本次安排。';
+  }
+
+  const countdown = data.nextWakeAt
+    ? typeof data.wakeInMs === 'number' && data.wakeInMs > 0
+      ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分鐘後` : '時間已到'
+    : '尚未排定';
+  return { interval, note, countdown };
+}
+
 const ISLE_LABELS = {
   name: '名稱', title: '項目', label: '項目', text: '內容', line: '近況', description: '說明', desc: '說明',
   status: '狀態', state: '狀態', location: '位置', place: '地點', where: '位置', balance: '餘額',
@@ -1064,15 +1088,4 @@ function present(value, key) {
   if (key === 'game' && typeof value === 'string') return GAME_NAMES[value] ?? value;
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);
-}
-
-function elapsedText(milliseconds) {
-  const totalMinutes = Math.max(0, Math.floor(milliseconds / 60_000));
-  if (totalMinutes < 60) return `${totalMinutes} 分鐘`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours < 24) return minutes ? `${hours} 小時 ${minutes} 分鐘` : `${hours} 小時`;
-  const days = Math.floor(hours / 24);
-  const remainingHours = hours % 24;
-  return remainingHours ? `${days} 天 ${remainingHours} 小時` : `${days} 天`;
 }

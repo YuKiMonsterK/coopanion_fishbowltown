@@ -10,7 +10,7 @@ import { FISHBOWL } from '../src/definition.ts';
 import { FishbowlWorld, safeSpriteImageUrl, SUBMIT, summarizePersonalIsle } from '../src/world.ts';
 import { StateFile } from '../src/state.ts';
 // @ts-expect-error The browser panel is a JavaScript client bundle without a TypeScript declaration.
-import { describeRecentAction, formatIsleList, formatIsleResponse } from '../src/panel.js';
+import { describeRecentAction, formatIsleList, formatIsleResponse, formatWakeDisplay } from '../src/panel.js';
 import { BASE, Town, TownError, record, retryWait } from '../src/town.ts';
 import { parseTurn, validateAnswer } from '../src/turn.ts';
 import { FakeHost } from './helpers/fake-host.ts';
@@ -96,6 +96,31 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
 const call = {} as ToolCallContext;
 
 describe('Fishbowl World', () => {
+  it('shows the configured idle interval and keeps the remaining countdown separate', () => {
+    expect(formatWakeDisplay({
+      settings: { autoWakeMinutes: 15 }, nextWakeMode: 'fixed', nextWakeMinutes: 15,
+      nextWakeAt: 100, wakeInMs: 2 * 60_000,
+    })).toEqual({
+      interval: '15 分鐘',
+      note: '固定 15 分鐘；AI 回覆其他時間時，擴展會以這個設定送交小鎮。',
+      countdown: '2 分鐘後',
+    });
+    expect(formatWakeDisplay({
+      settings: { autoWakeMinutes: 15 }, nextWakeMode: 'ai', nextWakeMinutes: 7,
+      nextWakeAt: 100, wakeInMs: 2 * 60_000,
+    })).toMatchObject({
+      interval: '15 分鐘',
+      note: '目前固定設定 15 分鐘；這次倒數仍是AI 選的 7 分鐘排程，下一個成功回合才套用新設定。',
+      countdown: '2 分鐘後',
+    });
+    expect(formatWakeDisplay({
+      settings: { autoWakeMinutes: null }, nextWakeMode: 'ai', nextWakeMinutes: 7,
+      nextWakeAt: 100, wakeInMs: 2 * 60_000,
+    })).toEqual({
+      interval: '7 分鐘', note: '這次由 AI 選擇 7 分鐘後再醒。', countdown: '2 分鐘後',
+    });
+  });
+
   it('distinguishes fish phone meetings from town resident interactions', async () => {
     const prompt = await readFile(new URL('../src/ENV_PROMPT.md', import.meta.url), 'utf8');
     expect(prompt).toContain('若目標是鎮民，不要附加小手機 `meet`');
