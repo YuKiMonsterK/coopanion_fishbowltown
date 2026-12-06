@@ -1,6 +1,6 @@
 import { describeTools, type WorldDefinition } from 'cortico/world.ts';
 import { DEFAULTS, type Config } from './config.ts';
-import { FishbowlWorld, LOOK, SUBMIT, TURN_EVENT } from './world.ts';
+import { FishbowlWorld, LOOK, RECORDS, SUBMIT, TURN_EVENT } from './world.ts';
 
 export const FISHBOWL: WorldDefinition<Config> = {
   id: 'fishbowltown',
@@ -11,9 +11,10 @@ export const FISHBOWL: WorldDefinition<Config> = {
     store: (name, value) => ctx.storeSecret(name, value),
   }),
   describe: {
-    tools: describeTools([SUBMIT, LOOK], {
+    tools: describeTools([SUBMIT, LOOK, RECORDS], {
       [SUBMIT.name]: '提交一个仍有效的鱼缸回合答案。',
       [LOOK.name]: '只读查询岛上信息或操作指南。',
+      [RECORDS.name]: '只读查询鲸遇、最近回执、自己的店账、花费或串门记录。',
     }),
     // Runtime uses `preempt` for time-critical game/build turns and `flush`
     // for the remaining turns, so the self-description leaves trigger open.

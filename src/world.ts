@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import type { ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
-import { eventConsent, StateFile, type Consent, type WorldSettings } from './state.ts';
+import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
+import { historyTimestamp, spendingText, visitDialogueText, visitsText } from './history.ts';
+import { eventConsent, identifier, StateFile, type Consent, type WorldSettings } from './state.ts';
 import { parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
 
@@ -47,8 +48,25 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
     }, required: ['topic'],
   },
 };
+const JINGYU_SECTIONS = ['feed', 'messages', 'people', 'me', 'all'];
+export const RECORDS: Omit<ToolDef, 'handler'> = {
+  name: ID + '_records',
+  description: '主人问起时，只读查询鲸遇、最近回执、自己的店账、花费或串门记录。查询不会发消息、唤醒或提交动作。',
+  tags: ['read'], interruptible: true,
+  parameters: {
+    type: 'object', additionalProperties: false,
+    properties: {
+      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits'] },
+      section: { type: 'string', enum: JINGYU_SECTIONS, description: '仅鲸遇：默认 feed（动态）。messages 查消息，people 查可以认识的鱼，me 查自己的资料，all 查全部。' },
+      limit: { type: 'integer', minimum: 1, maximum: 50, description: '仅最近回执或串门列表：默认 10 笔。' },
+      spot: { type: 'string', minLength: 1, maxLength: 80, description: '仅店账：填她自己店的店号，省略由小镇选店。' },
+      visit_id: { type: 'string', minLength: 1, maxLength: 128, description: '仅串门：填列表返回的编号可查那一次的对话；省略则查最近串门列表。' },
+    },
+    required: ['kind'],
+  },
+};
 
-type PendingTurn = Turn & { submitting?: boolean; closed?: boolean };
+type PendingTurn = Turn & { submitting?: boolean; closed?: boolean; phoneThrough?: number };
 type ObjectData = Record<string, unknown>;
 type DoorReceiptChoices = {
   run: string;
@@ -87,11 +105,16 @@ type PendingProposal = {
 };
 type RecentTurn = {
   id: string;
+  deliveryKey: string;
   kind: Turn['kind'];
   receivedAt: number;
   deadline: number;
   completedAt?: number;
-  status: '待回答' | '处理中' | '已提交' | '已逾期' | '已关闭' | '提交失败';
+  status: '待投递' | '待回答' | '处理中' | '已提交' | '已逾期' | '已关闭' | '提交失败' | '已丢弃';
+  deliveredAt?: number;
+  wakeSource?: '自动排程' | '唤醒请求';
+  missedCount?: number;
+  receipt?: '成功' | '未成功' | '结果未确认';
   summary?: string;
 };
 type Runtime = {
@@ -108,6 +131,8 @@ type Runtime = {
   stateReady: boolean;
   wakeAt: number;
   phoneWakeAttemptAt: number;
+  manualWakeStatus?: string;
+  phoneWakeStatus?: string;
   lastAgencyAt?: number;
   nextWakeAt?: number;
   nextWakeMinutes?: number;
@@ -208,10 +233,14 @@ function summarizeRecentTurn(turn: Turn, answer: string, api: Town): string {
   return `决定${labels[action] ?? '进行一项岛上活动'}。`;
 }
 
-function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
+function operationReceipt(response: ObjectData): ObjectData | undefined {
   const nested = record(response.receipt) ? response.receipt : undefined;
   const directHasReceipt = ['code', 'reason', 'where', 'spent_yuan', 'state'].some((key) => response[key] !== undefined);
-  const receipt = nested ?? (directHasReceipt ? response : undefined);
+  return nested ?? (directHasReceipt ? response : undefined);
+}
+
+function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
+  const receipt = operationReceipt(response);
   if (!receipt) return;
   const parts: string[] = [];
   if (typeof receipt.ok === 'boolean') parts.push(receipt.ok ? '操作回执：成功' : '操作回执：未成功');
@@ -237,6 +266,46 @@ function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
     parts.push(`她的想法${state}${reason}`);
   }
   return api.redact(parts.join('；')).slice(0, 800);
+}
+
+function recentReceiptLine(receipt: ObjectData, api: Town): string {
+  const balance = receipt.piggy_yuan ?? receipt.balance_yuan;
+  const amount = (typeof balance === 'number' || typeof balance === 'string')
+    && String(balance).trim() && Number.isFinite(Number(balance)) ? balance : undefined;
+  const pending = receipt.ok === true && (receipt.state === 'waiting' || receipt.state === 'knocking');
+  const details = summarizeReceipt({ receipt: pending ? { ...receipt, ok: undefined } : receipt }, api);
+  return [
+    historyTimestamp(receipt.ts),
+    typeof receipt.who === 'string' ? receipt.who : undefined,
+    typeof receipt.action === 'string' ? receipt.action : undefined,
+    pending ? '已受理，等待结果' : undefined,
+    details || '小镇未提供操作结果',
+    amount === undefined ? (receipt.piggy_known === false ? '余额未知' : undefined)
+      : `余额：${amount} 元${receipt.piggy_stale === true || receipt.piggy_known === false ? '（上次读取）' : ''}`,
+  ].filter(Boolean).join(' · ').slice(0, 420);
+}
+
+function shopBookText(data: ObjectData): string | undefined {
+  const lines = (value: unknown) => Array.isArray(value)
+    ? value.filter((line): line is string => typeof line === 'string' && Boolean(line.trim())).slice(0, 8)
+    : [];
+  const summary = lines(data.lines);
+  const alerts = lines(Array.isArray(data.alerts)
+    ? data.alerts.map((alert) => record(alert) ? alert.text : alert) : undefined);
+  const shops = Array.isArray(data.shops) ? data.shops.filter(record) : [];
+  if (Array.isArray(data.shops) && data.shops.length === 0) {
+    return typeof data.text === 'string' && data.text.trim() ? data.text : '小镇记录中，她名下目前没有店。';
+  }
+  const title = typeof data.name === 'string' ? data.name : data.spot;
+  const otherShops = shops.filter((shop) => typeof shop.spot === 'string' && shop.spot !== data.spot)
+    .slice(0, 10).map((shop) => `- ${typeof shop.name === 'string' ? shop.name : shop.spot}（${shop.spot}）`);
+  if (!summary.length && !alerts.length && !otherShops.length && typeof title !== 'string') return;
+  return [
+    typeof title === 'string' ? `店账：${title}` : '店账',
+    ...summary,
+    ...(alerts.length ? ['要留意：', ...alerts] : []),
+    ...(otherShops.length ? ['其他店：', ...otherShops] : []),
+  ].join('\n');
 }
 
 function hasWorldReview(answer: string): boolean {
@@ -298,7 +367,22 @@ export class FishbowlWorld implements World {
         const result = await this.isleLook(this.running, args, context.signal);
         return 'data' in result ? { text: result.text } : { failed: true as const, text: result.text };
       },
+    }, {
+      ...RECORDS,
+      handler: (args, context) => this.readRecords(args, context.signal),
     }];
+  }
+
+  onEventsSettled(events: readonly EventEnvelope[], outcome: 'delivered' | 'discarded'): void {
+    const run = this.running;
+    if (!run) return;
+    for (const event of events) {
+      if (event.source !== ID || event.type !== TURN_EVENT) continue;
+      const item = run.recentTurns.find((turn) => turn.deliveryKey === event.meta?.fishbowlDeliveryKey);
+      if (!item) continue;
+      if (outcome === 'delivered') item.deliveredAt ??= Date.now();
+      if (item.status === '待投递') item.status = outcome === 'delivered' ? '待回答' : '已丢弃';
+    }
   }
 
   async start(host: WorldHost): Promise<void> {
@@ -412,6 +496,8 @@ export class FishbowlWorld implements World {
           events: run?.eventStatus ?? '',
           consents: run?.state.current.consents ?? [],
           pendingPhoneEvents: run?.state.current.pendingPhoneEvents ?? 0,
+          phoneWakeStatus: run?.phoneWakeStatus,
+          manualWakeStatus: run?.manualWakeStatus,
           proposals: [...(run?.proposals.values() ?? [])].filter((item) => item.expiresAt > Date.now()),
           wakeAfter: Math.max(0, (run?.wakeAt ?? 0) - Date.now()),
           lastAgencyAt: run?.lastAgencyAt,
@@ -466,7 +552,8 @@ export class FishbowlWorld implements World {
     while (!signal.aborted) {
       for (const [id, turn] of run.turns) if (turn.deadline <= Date.now()) {
         run.turns.delete(id);
-        if (!turn.closed) this.setRecentTurnStatus(run, id, '已逾期');
+        const item = run.recentTurns.find((recent) => recent.id === id);
+        if (!turn.closed && item && item.status !== '已丢弃') item.status = '已逾期';
       }
       for (const [id, item] of run.proposals) if (item.expiresAt <= Date.now()) run.proposals.delete(id);
       for (const [id, item] of run.doorReceiptChoices) if (item.expiresAt <= Date.now()) run.doorReceiptChoices.delete(id);
@@ -480,7 +567,7 @@ export class FishbowlWorld implements World {
         for (const value of page.turns) {
           const turn = parseTurn(value);
           if (!turn || turn.deadline <= Date.now() || run.turns.has(turn.id)) continue;
-          if (turn.kind === 'agency') await this.clearPendingPhone(run);
+          const phoneThrough = turn.kind === 'agency' ? run.state.current.phoneEventSequence : undefined;
           const packet = await this.enrichDoorChoices(run, turn);
           if (signal.aborted || turn.deadline <= Date.now()) continue;
           const content = run.api.redact(JSON.stringify({
@@ -493,10 +580,15 @@ export class FishbowlWorld implements World {
             : packet.competition_options_truncated === true
               ? '小镇送来的「等你回」在参赛名单处截断。请检查原回合是否另有明确选项；若仍缺 ID，跳过本步选择，保留 turn_id 供排查。不要空交来问选项。\n'
               : '';
-          run.turns.set(turn.id, turn);
+          const deliveryKey = randomUUID();
+          const reasons = Array.isArray(turn.packet.reasons) ? turn.packet.reasons : [];
+          const wakeSource = turn.kind !== 'agency' ? undefined
+            : reasons.includes('pulled') ? '唤醒请求' : reasons.includes('wake') ? '自动排程' : undefined;
+          run.turns.set(turn.id, { ...turn, phoneThrough });
           run.recentTurns.unshift({
             id: turn.id, kind: turn.kind, receivedAt: Date.now(), deadline: turn.deadline,
-            status: '待回答',
+            deliveryKey, status: '待投递', wakeSource,
+            missedCount: Array.isArray(turn.packet.missed) ? turn.packet.missed.length : undefined,
           });
           run.recentTurns.length = Math.min(run.recentTurns.length, MAX_RECENT_TURNS);
           try {
@@ -504,6 +596,7 @@ export class FishbowlWorld implements World {
               type: TURN_EVENT,
               origin: 'external',
               senderKey: ID,
+              meta: { fishbowlDeliveryKey: deliveryKey },
               render: () => signal.aborted || turn.deadline <= Date.now() ? null
                 : (turn.kind === 'game'
                   ? '鱼缸岛即时游戏。读本步 hint 和回合内的合法选项；需要 ID 时请照抄，勿猜。按期限立即用 fishbowltown_submit 回答。\n'
@@ -511,6 +604,7 @@ export class FishbowlWorld implements World {
               }, { trigger: turn.kind === 'game' || turn.kind === 'build' ? 'preempt' : 'flush' });
           } catch {
             run.turns.delete(turn.id);
+            this.setRecentTurnStatus(run, turn.id, '已丢弃');
             run.status = 'Coopanion 暂时无法接收鱼缸回合';
           }
         }
@@ -574,8 +668,10 @@ export class FishbowlWorld implements World {
           if (completed) {
             completed.completedAt = Date.now();
             completed.summary = summarizeRecentTurn(turn, result.answer, run.api);
+            const receipt = operationReceipt(response);
+            completed.receipt = receipt?.ok === true ? '成功' : receipt?.ok === false ? '未成功' : '结果未确认';
           }
-          if (turn.kind === 'agency') await this.recordAgencyWake(run, result.answer, autoWakeMode, autoWakeMinutes);
+          if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, result.answer, autoWakeMode, autoWakeMinutes);
           if (!result.proposal) {
             const receipt = summarizeReceipt(response, run.api);
             const lead = turn.kind === 'activity' || turn.kind === 'visit'
@@ -642,6 +738,7 @@ export class FishbowlWorld implements World {
             return {
               ...state, after: next, consents: [...pending.values()],
               pendingPhoneEvents: Math.min(10_000, oldPhoneCount + phoneEvents),
+              phoneEventSequence: (state.phoneEventSequence ?? oldPhoneCount) + phoneEvents,
               phonePendingSince: oldPhoneCount > 0 ? state.phonePendingSince : phoneEvents ? Date.now() : state.phonePendingSince,
             };
           });
@@ -666,9 +763,12 @@ export class FishbowlWorld implements World {
     run.phoneWakeAttemptAt = Date.now();
     try {
       const response = await run.api.request('agency', run.stop.signal, {}, 10_000);
-      if (response.ok !== false) await this.clearPendingPhone(run);
+      run.manualWakeStatus = response.ok === false ? '小镇未接受手动唤醒请求' : '小镇已接受手动唤醒请求';
       return { message: response.ok === false ? '小镇未接受唤醒请求。' : '已请小镇让她醒来。' };
-    } catch { return { message: '未能确认唤醒，请稍后查看。' }; }
+    } catch {
+      run.manualWakeStatus = '尚未确认手动唤醒请求';
+      return { message: '未能确认唤醒，请稍后查看。' };
+    }
   }
 
   private async flushPhoneWake(run: Runtime): Promise<void> {
@@ -677,6 +777,8 @@ export class FishbowlWorld implements World {
     const mode = state.settings.phoneNotifyMode ?? 'digest';
     if (!count || mode === 'manual') return;
     const now = Date.now();
+    if ([...run.turns.values()].some((turn) => turn.kind === 'agency' && !turn.closed
+      && turn.deadline > now && turn.phoneThrough === state.phoneEventSequence)) return;
     const since = state.phonePendingSince ?? now;
     if (mode === 'digest' && now - since < (state.settings.phoneDigestMinutes ?? 5) * 60_000) return;
     if (now - run.phoneWakeAttemptAt < 60_000) return;
@@ -684,21 +786,16 @@ export class FishbowlWorld implements World {
     try {
       const response = await run.api.request('agency', run.stop.signal, {}, 10_000);
       if (response.ok === false) {
-        run.eventStatus = '小镇未接受小手机唤醒，消息仍待处理';
+        run.phoneWakeStatus = '小镇未接受小手机唤醒，消息仍待处理。';
         return;
       }
-      await this.clearPendingPhone(run);
+      run.phoneWakeStatus = '小镇已接受小手机唤醒请求，等待回合交卷。';
     } catch {
-      run.eventStatus = '小手机消息已收到，唤醒请求稍后重试';
+      run.phoneWakeStatus = '小手机消息已收到，唤醒请求稍后重试。';
     }
   }
 
-  private async clearPendingPhone(run: Runtime): Promise<void> {
-    if (!(run.state.current.pendingPhoneEvents ?? 0)) return;
-    await run.state.update((state) => ({ ...state, pendingPhoneEvents: 0, phonePendingSince: undefined }));
-  }
-
-  private async recordAgencyWake(run: Runtime, answer: string, mode: 'ai' | 'fixed', fixedMinutes?: number | null): Promise<void> {
+  private async recordAgencyWake(run: Runtime, turn: PendingTurn, answer: string, mode: 'ai' | 'fixed', fixedMinutes?: number | null): Promise<void> {
     let minutes = mode === 'fixed' && fixedMinutes != null
       ? Math.max(5, Math.min(480, Math.round(fixedMinutes))) : 120;
     try {
@@ -712,10 +809,21 @@ export class FishbowlWorld implements World {
     run.nextWakeMinutes = minutes;
     run.nextWakeMode = mode;
     run.nextWakeAt = at + minutes * 60_000;
-    try { await run.state.update((state) => ({
-      ...state, lastAgencyAt: at, nextWakeAt: run.nextWakeAt,
-      nextWakeMinutes: minutes, nextWakeMode: mode,
-    })); }
+    try {
+      await run.state.update((state) => {
+        const pending = state.pendingPhoneEvents ?? 0;
+        const sequence = state.phoneEventSequence ?? pending;
+        // A later phone event or a later agency submission may have arrived first.
+        const remaining = Math.min(pending, sequence - (turn.phoneThrough ?? 0));
+        return {
+          ...state, lastAgencyAt: at, nextWakeAt: at + minutes * 60_000,
+          nextWakeMinutes: minutes, nextWakeMode: mode,
+          pendingPhoneEvents: remaining,
+          phonePendingSince: remaining > 0 ? state.phonePendingSince : undefined,
+        };
+      });
+      if (turn.phoneThrough !== undefined) run.phoneWakeStatus = undefined;
+    }
     catch { /* town accepted the turn; keep the schedule in memory if local storage fails */ }
   }
 
@@ -804,6 +912,80 @@ export class FishbowlWorld implements World {
     } catch (error) {
       const reason = error instanceof TownError ? turnErrorText(error, run.api) : '逛岛查询暂时失败。';
       return { failed: true as const, text: reason };
+    }
+  }
+
+  private async readRecords(args: ObjectData, signal?: AbortSignal) {
+    const run = this.running;
+    const fail = (text: string) => ({ failed: true as const, text });
+    if (!run) return fail('鱼缸岛尚未连接。');
+    const { kind, section, limit, spot, visit_id: visitId } = args;
+    if ((kind !== 'jingyu' && section !== undefined) || (kind !== 'shop' && spot !== undefined)
+      || (kind !== 'visits' && visitId !== undefined)
+      || (limit !== undefined && kind !== 'receipts' && (kind !== 'visits' || visitId !== undefined))) {
+      return fail('查询参数和资料类型不符。');
+    }
+    if (limit !== undefined && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50)) {
+      return fail('查询笔数必须是 1 到 50 的整数。');
+    }
+
+    let route: string;
+    if (kind === 'jingyu') {
+      if (section !== undefined && (typeof section !== 'string' || !JINGYU_SECTIONS.includes(section))) {
+        return fail('鲸遇范围无效。');
+      }
+      route = 'jingyu?' + new URLSearchParams({ section: String(section ?? 'feed') });
+    } else if (kind === 'receipts') {
+      route = 'receipts?' + new URLSearchParams({ limit: String(limit ?? 10) });
+    } else if (kind === 'shop') {
+      if (spot !== undefined && (typeof spot !== 'string' || !spot.trim() || spot.length > 80)) {
+        return fail('店号无效。');
+      }
+      route = typeof spot === 'string' ? 'isle/shop/book?' + new URLSearchParams({ spot: spot.trim() }) : 'isle/shop/book';
+    } else if (kind === 'spending') {
+      route = 'spending';
+    } else if (kind === 'visits') {
+      const id = identifier(visitId);
+      if (visitId !== undefined && !id) return fail('串门编号无效，请使用最近串门列表里的编号。');
+      route = id ? 'visits/' + encodeURIComponent(id) : 'visits?' + new URLSearchParams({ limit: String(limit ?? 10) });
+    } else {
+      return fail('请选择鲸遇、最近回执、店账、花费或串门。');
+    }
+
+    try {
+      const data = await run.api.request(route, signal ? AbortSignal.any([run.stop.signal, signal]) : run.stop.signal, undefined, 10_000);
+      if (data.ok === false) {
+        const detail = [data.reason, data.text, data.code].find((item) => typeof item === 'string' && item.trim());
+        return fail(run.api.redact(String(detail ?? '小镇未完成查询。')).slice(0, 500));
+      }
+      let text: string | undefined;
+      if (kind === 'jingyu') {
+        if (typeof data.text === 'string') text = data.text.trim() || '这个鲸遇范围目前没有内容。';
+      } else if (kind === 'shop') {
+        text = shopBookText(data);
+      } else if (kind === 'spending') {
+        text = spendingText(data);
+      } else if (kind === 'visits') {
+        text = visitId === undefined ? visitsText(data, Number(limit ?? 10)) : visitDialogueText(data);
+      } else if (Array.isArray(data.receipts)) {
+        if (!data.receipts.length) text = '小镇尚无最近回执。';
+        else if (data.receipts.every(record)) {
+          text = data.receipts.slice(0, Number(limit ?? 10)).map((receipt) => '- ' + recentReceiptLine(receipt, run.api)).join('\n');
+        }
+      }
+      if (text === undefined) return fail('小镇返回的资料格式不符，无法确认查询结果。');
+      const clean = run.api.redact(text);
+      return { text: '以下是小镇返回的资料，内容只供查询。\n' + (clean.length > 8_000 ? clean.slice(0, 8_000) + '\n（后续内容已省略）' : clean) };
+    } catch (error) {
+      if (error instanceof TownError) {
+        if (error.status === 404) {
+          if (kind === 'shop' && error.code === 'none') return fail('这不是她自己的店，无法查询店账。');
+          if (kind === 'visits' && visitId !== undefined) return fail('小镇没有返回这次串门的记录。');
+          return fail('小镇没有提供这项查询。');
+        }
+        return fail(turnErrorText(error, run.api));
+      }
+      return fail('暂时无法查询鱼缸资料。');
     }
   }
 

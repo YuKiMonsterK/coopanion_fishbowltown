@@ -1,4 +1,4 @@
-const KIND_NAMES = { agency: '自主决定', game: '牌桌', visit: '串门', activity: '活动', jingyu: '鲸遇' };
+const KIND_NAMES = { agency: '自主决定', game: '牌桌', visit: '串门', activity: '活动', build: '建模', jingyu: '鲸遇' };
 const ACTION_NAMES = {
   signup: '报名游戏', buy: '购买', sell: '出售', plant: '种植', sow: '播种', seed: '购买种子',
   harvest: '收成', farm: '农作', open: '开启店铺', shop: '店铺操作', open_shop: '开店',
@@ -224,7 +224,7 @@ function mountPanel(ctx, page) {
         const pendingList = document.createElement('div');
         pendingList.className = 'fb-list fb-pending-list';
         pendingCard.append(pendingList);
-        const phoneUnreadCard = card('小手机未读');
+        const phoneUnreadCard = card('小手机待处理');
         phoneUnreadCard.classList.add('fb-phone-card');
         phoneUnreadCard.dataset.state = 'clear';
         const phoneCountText = document.createElement('p');
@@ -467,8 +467,8 @@ function mountPanel(ctx, page) {
           phoneUnreadCard.dataset.state = phoneCount ? 'pending' : 'clear';
           phoneCountText.textContent = `${phoneCount} 则`;
           phoneNote.textContent = phoneCount
-            ? '尚未交给她查看；依设置的实时、摘要或手动模式处理。'
-            : '目前没有未读消息。';
+            ? data.phoneWakeStatus ?? '等待自主决定回合交卷；依小手机通知设置唤醒。'
+            : '目前没有待处理提醒。';
           for (const item of consents) {
             const entry = document.createElement('article');
             entry.className = 'fb-card';
@@ -552,6 +552,19 @@ function mountPanel(ctx, page) {
             summary.className = 'fb-recent-action';
             summary.textContent = typeof turn.summary === 'string' ? turn.summary : describeRecentAction(turn);
             entry.append(head, summary);
+            const details = [
+              turn.wakeSource,
+              Number.isFinite(turn.deliveredAt) ? '已投递到主聊天'
+                : timing.status === '已逾期' && !turn.completedAt ? '未收到主聊天投递确认' : undefined,
+              turn.missedCount > 0 ? `小镇代打 ${turn.missedCount} 步` : undefined,
+              turn.receipt ? `操作回执：${turn.receipt}` : undefined,
+            ].filter(Boolean);
+            if (details.length) {
+              const detail = document.createElement('p');
+              detail.className = 'fb-muted';
+              detail.textContent = details.join(' · ');
+              entry.append(detail);
+            }
             recentList.append(entry);
           }
           if (!recentList.childElementCount) recentList.append(makeEmpty('本次启动后尚未收到回合。'));
@@ -575,20 +588,22 @@ function mountPanel(ctx, page) {
             if (page === 'overview') {
               const wakeDisplay = formatWakeDisplay(data);
               idleText.textContent = wakeDisplay.interval;
-              idleNote.textContent = wakeDisplay.note;
+              idleNote.textContent = [wakeDisplay.note, data.manualWakeStatus].filter(Boolean).join(' · ');
               nextWakeText.textContent = wakeDisplay.countdown;
             }
             wake.disabled = data.status !== '已连接' || data.wakeAfter > 0;
             wake.textContent = data.wakeAfter > 0
               ? `手动唤醒（${Math.ceil(data.wakeAfter / 1000)} 秒后可用）` : '手动唤醒';
             if (page === 'overview') {
-          const pendingKey = JSON.stringify([data.consents ?? [], data.proposals ?? [], data.pendingPhoneEvents ?? 0]);
+              const pendingKey = JSON.stringify([
+                data.consents ?? [], data.proposals ?? [], data.pendingPhoneEvents ?? 0, data.phoneWakeStatus,
+              ]);
               if (pendingKey !== pendingFingerprint) {
                 pendingFingerprint = pendingKey;
                 renderPending(data);
               }
               const recentKey = JSON.stringify((data.recentTurns ?? []).map((turn) => [
-                turn.id, formatRecentTurnTime(turn), turn.summary,
+                turn.id, formatRecentTurnTime(turn), turn.summary, turn.deliveredAt, turn.receipt,
               ]));
               if (recentKey !== recentFingerprint) {
                 recentFingerprint = recentKey;
@@ -884,10 +899,11 @@ function makeEmpty(text) {
 export function formatRecentTurnTime(turn, now = Date.now()) {
   const format = (time) => new Date(time).toLocaleString('zh-CN');
   if (turn.status === '已提交') return {
-    status: '已完成',
-    time: Number.isFinite(turn.completedAt) ? `完成于 ${format(turn.completedAt)}` : '',
+    status: '已交卷',
+    time: Number.isFinite(turn.completedAt) ? `交卷于 ${format(turn.completedAt)}` : '',
   };
   if (turn.status === '已关闭') return { status: '已关闭', time: '' };
+  if (turn.status === '已丢弃') return { status: '已丢弃', time: '' };
   const expired = turn.status === '已逾期' || turn.deadline <= now;
   return {
     status: expired ? '已逾期' : turn.status,

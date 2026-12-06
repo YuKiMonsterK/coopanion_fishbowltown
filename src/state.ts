@@ -16,6 +16,7 @@ export type EventState = {
   after?: string;
   consents: Consent[];
   pendingPhoneEvents?: number;
+  phoneEventSequence?: number;
   phonePendingSince?: number;
   settings: WorldSettings;
   isleLookCalls: number[];
@@ -59,11 +60,14 @@ export class StateFile {
     }
     const value: unknown = JSON.parse(text);
     if (!record(value) || !Array.isArray(value.consents)) throw new Error('Invalid fishbowl state');
+    const pendingPhoneEvents = Number.isSafeInteger(value.pendingPhoneEvents) && Number(value.pendingPhoneEvents) >= 0
+      ? Math.min(10_000, Number(value.pendingPhoneEvents)) : 0;
     this.state = {
       after: typeof value.after === 'string' ? value.after : undefined,
       consents: value.consents.map(consentFrom).filter((item): item is Consent => Boolean(item)),
-      pendingPhoneEvents: Number.isSafeInteger(value.pendingPhoneEvents) && Number(value.pendingPhoneEvents) >= 0
-        ? Math.min(10_000, Number(value.pendingPhoneEvents)) : 0,
+      pendingPhoneEvents,
+      phoneEventSequence: Number.isSafeInteger(value.phoneEventSequence)
+        ? Math.max(pendingPhoneEvents, Number(value.phoneEventSequence)) : pendingPhoneEvents,
       phonePendingSince: typeof value.phonePendingSince === 'number' && Number.isFinite(value.phonePendingSince)
         ? value.phonePendingSince : undefined,
       isleLookCalls: Array.isArray(value.isleLookCalls)

@@ -1,0 +1,97 @@
+import { record, type ObjectData } from './town.ts';
+
+const SPENDING_CATEGORIES: Readonly<Record<string, string>> = {
+  places: '镇上的店', isle: '鱼缸岛', seat: '座位费', social: '请客送礼',
+  paint: '画铺', visit: '串门', model: '模型', ghost: '代写', other: '其他',
+};
+
+export function historyTimestamp(seconds: unknown): string | undefined {
+  if (typeof seconds !== 'number') return;
+  const date = new Date(seconds * 1_000);
+  if (Number.isFinite(date.getTime())) return date.toISOString();
+}
+
+function textField(value: unknown, max = 160): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
+}
+
+function yuan(value: unknown): string | undefined {
+  if (typeof value !== 'number' && typeof value !== 'string') return;
+  const match = String(value).trim().match(/^(-?)(\d+)(?:\.(\d+))?$/u);
+  if (!match) return;
+  const cents = (match[3] ?? '').replace(/0+$/u, '').padEnd(2, '0');
+  return `${match[1]}¥${match[2]}.${cents}`;
+}
+
+function spendingLine(item: ObjectData): string {
+  const money = yuan(item.amount_yuan);
+  const coin = typeof item.coin === 'number' || (typeof item.coin === 'string' && item.coin.trim())
+    ? Number(item.coin) : undefined;
+  const coinOnly = item.kind === 'isle_coin' || (money === '¥0.00' && coin !== undefined && coin !== 0);
+  const amount = coinOnly && typeof coin === 'number' && Number.isSafeInteger(coin) && coin !== 0
+    ? `${coin > 0 ? '-' : '+'}${Math.abs(coin)} 鲸币`
+    : money?.startsWith('-') ? `+${money.slice(1)}` : money && money !== '¥0.00' ? `-${money}` : undefined;
+  return [historyTimestamp(item.ts), amount, textField(item.label) ?? textField(item.note)].filter(Boolean).join(' · ');
+}
+
+export function spendingText(data: ObjectData): string | undefined {
+  const totals = Object.entries({ today: '今天', d7: '7 天', d30: '30 天', total: '累计' })
+    .flatMap(([key, name]) => {
+      const amount = yuan(data[key]);
+      return amount === undefined ? [] : [`${name} ${amount}`];
+    });
+  const categories = record(data.by_kind) ? Object.entries(data.by_kind).slice(0, 20).flatMap(([key, value]) => {
+    const amount = yuan(value);
+    const label = Object.hasOwn(SPENDING_CATEGORIES, key) ? SPENDING_CATEGORIES[key] : key;
+    return amount && amount !== '¥0.00' ? [`${label} ${amount}`] : [];
+  }) : [];
+  const bills = Array.isArray(data.items) ? data.items.filter(record).slice(0, 20).map(spendingLine).filter(Boolean) : undefined;
+  if (!totals.length && !categories.length && bills === undefined) return;
+  return [
+    totals.length ? `小镇花费：${totals.join(' · ')}` : undefined,
+    categories.length ? `累计分类：${categories.join('、')}` : undefined,
+    bills?.length ? '最近账单（逐笔项目不含牌桌座位费）：' : undefined,
+    ...((bills ?? []).map((line) => '- ' + line)),
+    Array.isArray(data.items) && data.items.length === 0 ? '最近没有账单。' : undefined,
+  ].filter(Boolean).join('\n') || undefined;
+}
+
+function visitName(value: unknown): string | undefined {
+  return record(value) ? textField(value.name) ?? textField(value.fish_id) : textField(value);
+}
+
+function visitHeading(visit: ObjectData): string {
+  const other = visitName(visit.with);
+  return [
+    textField(visit.visit_id), historyTimestamp(visit.started),
+    other ? (visit.role === 'host' ? `${other}来访` : `去找${other}`) : undefined,
+    textField(visit.place_name ?? visit.place_zh ?? visit.place),
+    textField(visit.state), textField(visit.summary),
+  ].filter(Boolean).join(' · ');
+}
+
+export function visitsText(data: ObjectData, limit: number): string | undefined {
+  if (!Array.isArray(data.visits)) return;
+  if (!data.visits.length) return '小镇尚无串门记录。';
+  const visits = data.visits.filter(record).slice(0, limit).map(visitHeading).filter(Boolean);
+  if (visits.length) return ['最近串门（可按编号查询原话）：', ...visits.map((line) => '- ' + line)].join('\n');
+}
+
+export function visitDialogueText(data: ObjectData): string | undefined {
+  if (!record(data.visit) || !Array.isArray(data.dialogue)) return;
+  const lines = data.dialogue.filter(record).slice(0, 60).flatMap((row) => {
+    if (row.kind === 'outcome' && record(row.outcome)) {
+      const outcome = textField(row.outcome.text ?? row.outcome.line ?? row.outcome.what ?? row.outcome.item, 300);
+      return outcome ? [`结果：${outcome}`] : [];
+    }
+    const text = textField(row.text, 600);
+    return text ? [`${visitName(row) ?? '发言者未知'}：${text}`] : [];
+  });
+  const ending = textField(data.visit.ending);
+  return [
+    visitHeading(data.visit),
+    ...(lines.length ? lines : ['小镇未提供这次的对话内容。']),
+    data.dialogue.length > 60 ? '（仅显示前 60 笔对话记录）' : undefined,
+    ending ? `结尾：${ending}` : undefined,
+  ].filter(Boolean).join('\n');
+}
