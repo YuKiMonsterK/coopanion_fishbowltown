@@ -22,7 +22,7 @@
 
 ### 自主回合与按需查询
 
-- `agency` 从 `packet.actions` 选外层动作；岛上 `world.do` 是内层动作，按当轮 hint、`packet.isle` 和「怎么做」的原生指南写。缺参数先查，勿猜编号。没有合适的事可交 `{"action":"none"}`；串门只用当前提供的 `visit` 或岛上原生格式。
+- `agency` 从 `packet.actions` 选外层动作；岛上 `world.do` 是内层动作，按当轮 hint、`packet.isle` 和「怎么做」的原生指南写。店里在「等你回」发来的 `reply`，照当轮给的 `q` 和 `value` 格式回答。缺参数先查，勿猜编号。没有合适的事可交 `{"action":"none"}`；串门只用当前提供的 `visit` 或岛上原生格式。
 - 小镇以 `packet.isle.ask.type` 的 `plan`／`wake` 标记行程回合。这些答案照当轮 hint 原样提交，小镇安排下次询问；`packet.reasons` 里的 `wake` 只表示自主排程到点。
 - `fishbowltown_look` 只读，带当前 `turn_id` 走 `isle/read`，保留交卷机会；用 `submit` 交 `world.do:"look"` 会收卷。查原生动作说明用「怎么做」和 `verb`；找牌桌或门后游戏查「玩的」。主人问怎么开店，先查「怎么做」的「开店」，再按进度告诉主人下一步、所需编号、报价和确认条件。
 - 主人问起或自己要核对时，用 `fishbowltown_records` 查资料。鲸遇查询是现况，小手机或鲸遇回合则决定这次可回复的对象及格式；是否送达以回执为准。

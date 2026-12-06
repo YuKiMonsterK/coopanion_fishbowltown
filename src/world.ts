@@ -5,7 +5,7 @@ import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'c
 import { albumText, gameRecordText, historyTimestamp, roomGiftText, spendingText, townStatusText, visitDialogueText, visitsText, weekText } from './history.ts';
 import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, TOWN_REPORT_LABEL, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
 import { doorGameRun, isIslandScheduleTurn, parseTurn, shopProgramLimits, validateAnswer, type Proposal, type Turn } from './turn.ts';
-import { pause, record, retryWait, Town, TownError } from './town.ts';
+import { pause, receiptWaiting, record, retryWait, Town, TownError } from './town.ts';
 
 const ID = 'fishbowltown';
 const OVERVIEW_PANEL = 'overview';
@@ -230,13 +230,14 @@ function summarizeRecentTurn(turn: Turn, answer: string): string {
 function operationReceipt(response: ObjectData): ObjectData | undefined {
   const nested = record(response.receipt) ? response.receipt : undefined;
   const directHasReceipt = ['code', 'reason', 'where', 'spent_yuan', 'state'].some((key) => response[key] !== undefined);
-  return nested ?? (directHasReceipt ? response : undefined);
+  if (!nested) return directHasReceipt ? response : undefined;
+  return { text: response.text, code: response.code, ...nested };
 }
 
 function receiptOutcome(receipt: ObjectData | undefined): NonNullable<RecentTurn['receipt']> {
   if (receipt?.ok === false) return '未成功';
   if (receipt?.ok !== true) return '结果未确认';
-  if (receipt.state === 'waiting' || receipt.state === 'knocking') return '等待结果';
+  if (receiptWaiting(receipt)) return '等待结果';
   if (typeof receipt.reason === 'string') {
     if (/没收下|没找到|找不到|去不了|办不了|不收|不认|没办成|去掉了/u.test(receipt.reason)) return '有未完成事项';
     if (/什么也没做/u.test(receipt.reason)) return '未执行';
@@ -249,7 +250,7 @@ function summarizeReceipt(response: ObjectData, api: Town, includeAccount = fals
   if (!receipt) return;
   const parts: string[] = [];
   const outcome = receiptOutcome(receipt);
-  if (outcome === '等待结果') parts.push('已受理，等待结果');
+  if (outcome === '等待结果') parts.push(receipt.code === 'quoted' ? '小镇已报价，等待确认' : '已受理，等待结果');
   else if (outcome !== '结果未确认') parts.push('操作回执：' + outcome);
   if (typeof receipt.code === 'string') parts.push('代码：' + receipt.code);
   if (typeof receipt.reason === 'string') parts.push('原因：' + receipt.reason);
@@ -272,11 +273,17 @@ function summarizeReceipt(response: ObjectData, api: Town, includeAccount = fals
     const reason = typeof receipt.want.reason === 'string' ? `：${receipt.want.reason}` : '';
     parts.push(`她的想法${state}${reason}`);
   }
+  const placeId = record(where) && typeof where.place_id === 'string' && where.place_id !== 'world' && where.place_id !== place
+    ? `地点编号：${where.place_id}` : undefined;
+  const reason = typeof receipt.reason === 'string' ? receipt.reason.trim() : undefined;
+  const extraText = typeof receipt.text === 'string' && receipt.text.trim() && receipt.text.trim() !== reason
+    ? receipt.text.trim() : undefined;
   const summary = api.redact(parts.join('；')).slice(0, 800);
-  if (!includeAccount) return summary;
+  const details = api.redact([placeId, extraText].filter(Boolean).join('\n')).slice(0, 1_500);
+  if (!includeAccount) return [summary, details].filter(Boolean).join('\n');
   const who = typeof receipt.who === 'string' && receipt.who.trim() ? '办事的鱼：' + receipt.who.trim().slice(0, 60) : undefined;
   const account = api.redact([who, receiptBalanceLine(receipt)].filter(Boolean).join('；')).slice(0, 200);
-  return [summary, account].filter(Boolean).join('；');
+  return [[summary, account].filter(Boolean).join('；'), details].filter(Boolean).join('\n');
 }
 
 function receiptBalanceLine(receipt: ObjectData): string | undefined {
@@ -300,6 +307,16 @@ function recentReceiptLine(receipt: ObjectData, api: Town): string {
 
 function townReportLine(report: TownReport): string {
   return [historyTimestamp(report.ts), TOWN_REPORT_LABEL[report.kind], report.text, report.ref].filter(Boolean).join(' · ');
+}
+
+function shopBookEntries(data: ObjectData, api: Town) {
+  if (!Array.isArray(data.shops)) return [];
+  return data.shops.filter(record).flatMap((shop) => {
+    if (typeof shop.spot !== 'string' || !shop.spot.trim() || shop.spot.length > 80 || api.redact(shop.spot) !== shop.spot) return [];
+    const label = shop.name ?? (shop.spot === data.spot ? data.name : undefined);
+    const name = typeof label === 'string' && label.trim() ? api.redact(label.trim()).slice(0, 80) : shop.spot;
+    return [{ spot: shop.spot, name, closed: shop.state === 'closed' }];
+  });
 }
 
 function shopBookText(data: ObjectData): string | undefined {
@@ -537,8 +554,14 @@ export class FishbowlWorld implements World {
         if (method === 'saveTownCode') return this.saveTownCode(args[0]);
         if (!run) return { message: '鱼缸岛尚未连接。' };
         if (method === 'overview') return this.overview(run);
-        if (panel === ISLE_PANEL && method === 'shopProgress') return this.isleLook(run, { topic: '怎么做', verb: '开店' });
-        if (panel === ISLE_PANEL && method === 'shopBook') return this.readRecords({ kind: 'shop', spot: args[0] });
+        if (panel === ISLE_PANEL && method === 'shopProgress') {
+          const verb = args[0] ?? '开店';
+          if (typeof verb !== 'string' || !['开店', '开店 拿楼', '开店 装修', '开店 开张', '开店全文'].includes(verb)) {
+            return { message: '请选择要查的开店指南。' };
+          }
+          return this.isleLook(run, { topic: '怎么做', verb });
+        }
+        if (panel === ISLE_PANEL && method === 'shopBook') return this.readRecords({ kind: 'shop', spot: args[0] }, undefined, true);
         if (method === 'portraitImage') return this.portraitImage(run);
         if (method === 'saveSettings') return this.saveSettings(run, args[0]);
         if (method === 'wake') return this.wake(run);
@@ -1167,7 +1190,7 @@ export class FishbowlWorld implements World {
     }
   }
 
-  private async readRecords(args: ObjectData, signal?: AbortSignal) {
+  private async readRecords(args: ObjectData, signal?: AbortSignal, includeShops = false) {
     const run = this.running;
     const fail = (text: string) => ({ failed: true as const, text });
     if (!run) return fail('鱼缸岛尚未连接。');
@@ -1261,7 +1284,10 @@ export class FishbowlWorld implements World {
       const clean = run.api.redact(text);
       const lead = staleAt === undefined ? '以下是小镇返回的资料，内容只供查询。'
         : `小镇暂时无法更新，以下为上次读取的资料（${new Date(staleAt).toISOString()}）。`;
-      return { text: lead + '\n' + (clean.length > 8_000 ? clean.slice(0, 8_000) + '\n（后续内容已省略）' : clean) };
+      return {
+        text: lead + '\n' + (clean.length > 8_000 ? clean.slice(0, 8_000) + '\n（后续内容已省略）' : clean),
+        ...(includeShops && kind === 'shop' && Array.isArray(data.shops) ? { shops: shopBookEntries(data, run.api) } : {}),
+      };
     } catch (error) {
       if (error instanceof TownError) {
         if (error.status === 404) {

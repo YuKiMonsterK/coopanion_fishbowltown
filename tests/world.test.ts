@@ -93,6 +93,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       spot: 's_shop', name: '她的店', shops: [{ spot: 's_shop' }, { spot: 's_previous', name: '旧店', state: 'closed' }],
       lines: ['今天卖了 2 件'], alerts: [{ text: '库存偏低' }],
     });
+    if (route === 'isle/shop/book?spot=s_previous') return body({ spot: 's_previous', name: '旧店', state: 'closed' });
     if (route.startsWith('isle/shop/book?')) return Response.json({ code: 'none' }, { status: 404 });
     if (route === 'spending') return body({
       today: '0.0081', d7: '0.25', d30: '1.20', total: '2.45', by_kind: { isle: '0.0081' },
@@ -621,9 +622,37 @@ describe('Fishbowl World', () => {
     });
     expect(await h.invoke('isle', 'shopBook', [])).toMatchObject({
       text: expect.stringContaining('她的店 · s_shop'),
+      shops: [{ spot: 's_shop', name: '她的店', closed: false }, { spot: 's_previous', name: '旧店', closed: true }],
     });
+    expect(await h.invoke('isle', 'shopProgress', ['开店 开张'])).toMatchObject({
+      text: expect.stringContaining('按天租铺（包括主人代租）'),
+    });
+    expect(await h.invoke('isle', 'shopBook', ['s_previous'])).toMatchObject({
+      text: expect.stringContaining('旧店 · s_previous · 已关店'),
+    });
+    expect(h.requests.some(({ url, init }) => url === BASE + 'isle/look'
+      && JSON.parse(String(init?.body)).read.verb === '开店 开张')).toBe(true);
     expect(h.requests.some(({ url, init }) => url === BASE + 'isle/shop/book' && init?.method === 'GET')).toBe(true);
     expect(h.requests.some(({ url }) => url === BASE + 'agency' || url.endsWith('/turns/ot_synthetic'))).toBe(false);
+  });
+
+  it.each([
+    { code: 'OK', status: '成功', summary: '操作回执：成功' },
+    { code: 'quoted', status: '等待结果', summary: '小镇已报价，等待确认' },
+    { code: 'queued', status: '等待结果', summary: '已受理，等待结果' },
+  ])('reports shop receipt code $code and preserves the Town follow-up', async ({ code, status, summary }) => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    h.setSubmitResponse(body({ ok: true, code, text: `下一步按小镇进度核对开张资料。${CODE}`,
+      receipt: { ok: true, reason: '已收到申请', where: { place_id: 'L-1771', name: '手作巷' } } }));
+    const result = await h.world.tools()[0].handler({ turn_id: 'ot_synthetic',
+      answer: '{"action":"world","world":{"do":"open","lot":"L-1771"}}' }, call);
+    expect(result).toContain(summary);
+    expect(result).toContain('地点编号：L-1771');
+    expect(result).toContain('下一步按小镇进度核对开张资料。');
+    expect(result).not.toContain(CODE);
+    expect(await h.invoke('overview', 'status', [])).toMatchObject({ recentTurns: [{ receipt: status }] });
   });
 
   it('explains a floor ID refusal after a shop turn closes and reports who and the stale balance', async () => {

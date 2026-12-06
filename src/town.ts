@@ -8,6 +8,10 @@ export function record(value: unknown): value is ObjectData {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export function receiptWaiting(receipt: ObjectData): boolean {
+  return receipt.state === 'waiting' || receipt.state === 'knocking' || receipt.code === 'queued' || receipt.code === 'quoted';
+}
+
 export class TownError extends Error {
   constructor(readonly status: number, readonly code: string, readonly retryMs: number, readonly reason?: string,
     readonly retryAfterSeconds?: number) {
