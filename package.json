@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-fishbowltown",
-  "version": "0.2.6",
+  "version": "0.2.11",
   "type": "module",
   "description": "Independent Cortico World integration for Fishbowl Town's documented outside-fish API",
   "license": "MIT",
@@ -40,6 +40,7 @@
     "vitest": "^2.1.8"
   }
 }
+
 
 
 

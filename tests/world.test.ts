@@ -7,10 +7,10 @@ import { dryMountWorld } from 'cortico/extensions/dry-mount.ts';
 import { checkDescribe } from 'cortico/extensions/describe-export.ts';
 import { fileURLToPath } from 'node:url';
 import { FISHBOWL } from '../src/definition.ts';
-import { FishbowlWorld, SUBMIT } from '../src/world.ts';
+import { FishbowlWorld, safeSpriteImageUrl, SUBMIT, summarizePersonalIsle } from '../src/world.ts';
 import { StateFile } from '../src/state.ts';
 // @ts-expect-error The browser panel is a JavaScript client bundle without a TypeScript declaration.
-import { describeRecentAction, formatIsleList, formatIsleResponse } from '../src/panel.js';
+import { describeRecentAction, formatIsleList, formatIsleResponse, formatWakeDisplay } from '../src/panel.js';
 import { BASE, Town, TownError, record, retryWait } from '../src/town.ts';
 import { parseTurn, validateAnswer } from '../src/turn.ts';
 import { FakeHost } from './helpers/fake-host.ts';
@@ -38,6 +38,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await world?.stop();
   world = undefined;
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await rm(scratchDir, { recursive: true, force: true });
 });
@@ -70,8 +71,14 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       piggy_yuan: '12.50', piggy_known: true,
       ghost_today: { n: 2, yuan: '0.04', not_charged: 1 },
     });
+    if (route === 'look') return body({
+      ok: true, name: '測試魚', images: {
+        full: 'https://fishbowltown.com/town/api/outside/look/img/f_synthetic/v2/full.webp',
+      },
+    });
     if (route === 'isle/look') {
       const request = JSON.parse(String(init?.body ?? '{}')) as { topic?: string };
+      if (request.topic === '我的') return body({ text: '鲸币 993；饭票 ¥13.800；兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）；身份 外来的鱼；在 环岛小火车边上（约16米）；住 民宿（加铺）（不收钱）；我的习惯：还没写；串门：去她家敲门，她在家就进屋' });
       if (request.topic === '玩的') return body({ ok: true, topic: '玩的', run: 'G43bf88ce7c', choices: [{ id: 'c1', text: '走左邊' }] });
       return body({ text: '島上有一間小店', items: ['小店'] });
     }
@@ -89,6 +96,31 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
 const call = {} as ToolCallContext;
 
 describe('Fishbowl World', () => {
+  it('shows the configured idle interval and keeps the remaining countdown separate', () => {
+    expect(formatWakeDisplay({
+      settings: { autoWakeMinutes: 15 }, nextWakeMode: 'fixed', nextWakeMinutes: 15,
+      nextWakeAt: 100, wakeInMs: 2 * 60_000,
+    })).toEqual({
+      interval: '15 分鐘',
+      note: '固定 15 分鐘；AI 回覆其他時間時，擴展會以這個設定送交小鎮。',
+      countdown: '2 分鐘後',
+    });
+    expect(formatWakeDisplay({
+      settings: { autoWakeMinutes: 15 }, nextWakeMode: 'ai', nextWakeMinutes: 7,
+      nextWakeAt: 100, wakeInMs: 2 * 60_000,
+    })).toMatchObject({
+      interval: '15 分鐘',
+      note: '目前固定設定 15 分鐘；這次倒數仍是AI 選的 7 分鐘排程，下一個成功回合才套用新設定。',
+      countdown: '2 分鐘後',
+    });
+    expect(formatWakeDisplay({
+      settings: { autoWakeMinutes: null }, nextWakeMode: 'ai', nextWakeMinutes: 7,
+      nextWakeAt: 100, wakeInMs: 2 * 60_000,
+    })).toEqual({
+      interval: '7 分鐘', note: '這次由 AI 選擇 7 分鐘後再醒。', countdown: '2 分鐘後',
+    });
+  });
+
   it('distinguishes fish phone meetings from town resident interactions', async () => {
     const prompt = await readFile(new URL('../src/ENV_PROMPT.md', import.meta.url), 'utf8');
     expect(prompt).toContain('若目標是鎮民，不要附加小手機 `meet`');
@@ -98,7 +130,10 @@ describe('Fishbowl World', () => {
     expect(prompt).toContain('`world.do:"walk"` → `to` 完全不同');
     expect(prompt).toContain('後者照島上指南填中文地名或店名');
     expect(prompt).toContain('需要多回合完成的移動或尋人行動');
-    expect(prompt).toContain('固定自動喚醒間隔會覆蓋這個值');
+    expect(prompt).toContain('設定為 0（顯示「由她依回合決定」）時，由你自行決定 `next_wake`');
+    expect(prompt).toContain('設定為非 0 分鐘（顯示「固定每 N 分鐘」）時，這是主人指定的固定間隔，你不能更改');
+    expect(prompt).toContain('若目前設定顯示「由她依回合決定」，這是主人選的 AI 自主模式');
+    expect(prompt).toContain('若目前設定顯示「固定每 N 分鐘」，N 是主人設定的固定間隔，AI 無權更動');
     expect(prompt).toContain('讓小鎮回傳可用選項');
     expect(prompt).toContain('{"action":"world","world":{"do":"door_step","run":"局號"}}');
     expect(prompt).toContain('等主人選好後再提交下一步');
@@ -112,13 +147,14 @@ describe('Fishbowl World', () => {
     ]);
     expect(declaration.promptDocs?.[0].vars).toEqual([
       expect.objectContaining({ name: 'fishbowltown.ownerTurnPrompt', multiline: true }),
-      expect.objectContaining({ name: 'fishbowltown.autoWakeInterval' }),
+      expect.objectContaining({ name: 'fishbowltown.autoWakeInterval', description: expect.stringContaining('AI 不能更改') }),
       expect.objectContaining({ name: 'fishbowltown.manualWakeCooldown' }),
       expect.objectContaining({ name: 'fishbowltown.jingyuPerDay' }),
       expect.objectContaining({ name: 'fishbowltown.phoneNotifyMode' }),
       expect.objectContaining({ name: 'fishbowltown.phoneDigestInterval' }),
     ]);
     expect(declaration.lamps?.[0]).toMatchObject({ label: '魚缸小鎮', state: 'offline' });
+    expect(declaration.lamps?.[1]).toMatchObject({ label: '待確認事項', state: 'offline' });
     expect(new FishbowlWorld(scratchDir).envPromptVars()).toEqual({
       'fishbowltown.ownerTurnPrompt': '',
       'fishbowltown.autoWakeInterval': '由她依回合決定（5–480 分鐘）',
@@ -140,6 +176,30 @@ describe('Fishbowl World', () => {
     expect(text).not.toContain('internal-code');
     expect(text).not.toContain('spot_1');
     expect(text).not.toContain('{');
+  });
+
+  it('accepts only Fishbowl Town versioned sprite image URLs', () => {
+    expect(safeSpriteImageUrl('https://fishbowltown.com/town/api/outside/look/img/f_1/v2/full.webp'))
+      .toBe('https://fishbowltown.com/town/api/outside/look/img/f_1/v2/full.webp');
+    expect(safeSpriteImageUrl('https://fishbowltown.com/town/api/outside/look/img/f:1/v2/full.webp'))
+      .toBe('https://fishbowltown.com/town/api/outside/look/img/f:1/v2/full.webp');
+    expect(safeSpriteImageUrl('https://fishbowltown.com/town/api/outside/look/img/f_1/2026-12-06T12%3A30%3A00/full.webp'))
+      .toBe('https://fishbowltown.com/town/api/outside/look/img/f_1/2026-12-06T12%3A30%3A00/full.webp');
+    expect(safeSpriteImageUrl('http://fishbowltown.com/town/api/outside/look/img/f_1/v2/full.webp')).toBeUndefined();
+    expect(safeSpriteImageUrl('https://evil.example/town/api/outside/look/img/f_1/v2/full.webp')).toBeUndefined();
+    expect(safeSpriteImageUrl('https://fishbowltown.com/redirect?url=https://evil.example')).toBeUndefined();
+  });
+
+  it('keeps only useful personal island fields and drops habits and visit instructions', () => {
+    const summary = summarizePersonalIsle({ text: '鲸币 993；饭票 ¥13.800；兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）；身份 外来的鱼；在 环岛小火车边上（约16米）；住 民宿（加铺）（不收钱）；我的习惯：还没写；串门：去她家敲门，她在家就进屋' });
+    expect(summary).toEqual({
+      coin: '鲸币 993',
+      ticket: '饭票 ¥13.800',
+      exchangeRate: '兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）',
+      identity: '身份 外来的鱼',
+      location: '在 环岛小火车边上（约16米）',
+      residence: '住 民宿（加铺）（不收钱）',
+    });
   });
 
   it('cleans code examples from island status text while preserving the useful summary', () => {
@@ -242,11 +302,16 @@ describe('Fishbowl World', () => {
       'fishbowltown.phoneNotifyMode': '即時喚醒',
       'fishbowltown.phoneDigestInterval': '12 分鐘',
     });
+    const aiMode = await h.invoke('settings', 'saveSettings', [{ autoWakeMinutes: null }]);
+    expect(aiMode).toMatchObject({ ok: true, settings: { autoWakeMinutes: null } });
+    const reloaded = new StateFile(scratchDir, CODE);
+    await reloaded.load();
+    expect(reloaded.current.settings.autoWakeMinutes).toBeNull();
     await vi.waitFor(() => expect(h.world.webUi().lamps?.[0].state).toBe('online'));
     expect(JSON.stringify(await h.invoke('overview', 'status', [])).toLowerCase()).not.toContain(CODE.toLowerCase());
   });
 
-  it('loads a redacted overview and isle details for the dashboard', async () => {
+  it('loads a redacted overview and the official sprite for the island page', async () => {
     const h = harness();
     await h.world.start(h.host);
     const overview = await h.invoke('overview', 'overview', []);
@@ -256,10 +321,36 @@ describe('Fishbowl World', () => {
         piggy_yuan: '12.50',
         ghost_today: { n: 2, yuan: '0.04' },
       },
-      isle: { text: '島上有一間小店' },
+      portrait: {
+        name: '測試魚',
+        full: 'https://fishbowltown.com/town/api/outside/look/img/f_synthetic/v2/full.webp',
+      },
+      personal: {
+        coin: '鲸币 993', ticket: '饭票 ¥13.800',
+        exchangeRate: '兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）',
+        identity: '身份 外来的鱼', location: '在 环岛小火车边上（约16米）', residence: '住 民宿（加铺）（不收钱）',
+      },
     });
     expect(h.requests.some((item) => item.url === BASE + 'status')).toBe(true);
-    expect(h.requests.some((item) => item.url === BASE + 'isle/look')).toBe(true);
+    const look = h.requests.find((item) => item.url === BASE + 'look');
+    expect(look?.init?.method).toBe('GET');
+    expect(new Headers(look?.init?.headers).get('Authorization')).toBe(`Bearer ${CODE}`);
+    const personal = h.requests.find((item) => item.url === BASE + 'isle/look');
+    expect(JSON.parse(String(personal?.init?.body))).toEqual({ topic: '我的' });
+  });
+
+  it('serves the approved public sprite as binary without sending TOWN_CODE to the image host', async () => {
+    let imageRequest: { url?: string; init?: RequestInit } | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      imageRequest = { url: String(url), init };
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/webp', 'Content-Length': '3' } });
+    }));
+    const h = harness();
+    await h.world.start(h.host);
+    const result = await h.invoke('overview', 'portraitImage', []) as { $binary?: { mime: string; base64: string } };
+    expect(result.$binary).toEqual({ mime: 'image/webp', base64: 'AQID' });
+    expect(imageRequest?.url).toBe('https://fishbowltown.com/town/api/outside/look/img/f_synthetic/v2/full.webp');
+    expect(new Headers(imageRequest?.init?.headers).has('Authorization')).toBe(false);
   });
 
   it('provides a read-only look tool and forwards the requested isle topic', async () => {
@@ -267,10 +358,23 @@ describe('Fishbowl World', () => {
     await h.world.start(h.host);
     const tool = h.world.tools().find((item) => item.name === 'fishbowltown_look')!;
     const result = await tool.handler({ topic: '我的', page: 2 }, call);
-    expect(result).toMatchObject({ text: expect.stringContaining('島上有一間小店') });
+    expect(result).toMatchObject({ text: expect.stringContaining('鲸币 993') });
     const request = h.requests.find((item) => item.url === BASE + 'isle/look')!;
     expect(request.init?.method).toBe('POST');
     expect(JSON.parse(String(request.init?.body))).toEqual({ topic: '我的', page: 2 });
+  });
+
+  it('corrects the Town receipt label from battle record to feed activity', async () => {
+    const h = harness();
+    h.setSubmitResponse(body({ ok: true, receipt: { fields: [{
+      field: 'note', state: 'noted', reason: '已记下，她的主人在主人页的「战绩」里看得到；不会广播给别的鱼',
+      }] } }));
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalled());
+    const submit = h.world.tools().find((item) => item.name === 'fishbowltown_submit')!.handler;
+    const result = await submit({ turn_id: 'ot_synthetic', answer: '{"action":"none","next_wake":20}' }, call);
+    expect(result).toContain('主人頁的「動態」');
+    expect(result).not.toContain('戰績');
   });
 
   it('submits world.do visit and documented phone messages with the agency answer', async () => {
@@ -447,8 +551,10 @@ describe('Fishbowl World', () => {
     await vi.waitFor(async () => expect(await h.invoke('overview', 'status', [])).toMatchObject({
       consents: [{ id: '41', name: '測試魚' }],
     }));
+    expect(h.world.webUi().lamps?.[1]).toMatchObject({ label: '待確認事項', state: 'loading', hint: '1 項待主人處理' });
     expect(h.requests.some((item) => item.url.endsWith('/consent'))).toBe(false);
     await h.invoke('overview', 'consent', ['41', 'not_now']);
+    expect(h.world.webUi().lamps?.[1]).toMatchObject({ label: '待確認事項', state: 'online', hint: '目前沒有待確認事項' });
     const post = h.requests.find((item) => item.url.endsWith('/consent'))!;
     expect(JSON.parse(String(post.init?.body))).toEqual({ do: 'consent', with: 'f_synthetic', round: 2, verdict: 'not_now' });
     await h.invoke('overview', 'wake', []);
@@ -525,10 +631,48 @@ describe('Fishbowl World', () => {
     const status = await h.invoke('overview', 'status', []);
     expect(status).toMatchObject({
       lastAgencyAt: expect.any(Number), nextWakeAt: expect.any(Number), idleForMs: expect.any(Number), wakeInMs: expect.any(Number),
+      nextWakeMinutes: 30, nextWakeMode: 'ai',
       recentTurns: [{ summary: '選擇暫時休息，等待下一次喚醒。' }],
     });
     expect(JSON.stringify(status)).not.toContain('A rule');
     expect(JSON.stringify(status)).not.toContain('A scene');
+  });
+
+  it('uses the saved fixed interval for the next successful turn and records its source', async () => {
+    const saved = new StateFile(scratchDir, CODE);
+    await saved.load();
+    await saved.update((latest) => ({ ...latest, settings: { autoWakeMinutes: 45 } }));
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalled());
+    const submit = h.world.tools()[0].handler;
+    await submit({ turn_id: 'ot_synthetic', answer: '{"action":"none","next_wake":12}' }, call);
+    const status = await h.invoke('overview', 'status', []);
+    expect(status).toMatchObject({ nextWakeMinutes: 45, nextWakeMode: 'fixed' });
+    const posted = h.requests.find((item) => item.url.endsWith('/turns/ot_synthetic'))!;
+    expect(JSON.parse(JSON.parse(String(posted.init?.body)).answer).next_wake).toBe(45);
+  });
+
+  it('saves AI mode immediately but leaves an already scheduled wake intact', async () => {
+    const nextWakeAt = Date.now() + 43 * 60_000;
+    const saved = new StateFile(scratchDir, CODE);
+    await saved.load();
+    await saved.update((latest) => ({
+      ...latest,
+      lastAgencyAt: Date.now() - 17 * 60_000,
+      nextWakeAt,
+      nextWakeMinutes: 60,
+      nextWakeMode: 'fixed',
+      settings: { autoWakeMinutes: 60 },
+    }));
+    const h = harness();
+    await h.world.start(h.host);
+    await h.invoke('settings', 'saveSettings', [{ autoWakeMinutes: null }]);
+    const status = await h.invoke('overview', 'status', []);
+    expect(status).toMatchObject({
+      nextWakeAt, nextWakeMinutes: 60, nextWakeMode: 'fixed',
+      settings: { autoWakeMinutes: null },
+    });
   });
 
   it('does not impose a local allowlist on new agency actions or nested world fields', () => {

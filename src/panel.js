@@ -110,6 +110,20 @@ function mountPanel(ctx, page) {
           .fb-setting-field > .fb-muted { margin:0; }
           .fb-grid > .fb-card > form > button { justify-self:start; min-width:150px; }
           .fb .fb-line { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+          .fb-isle-content { display:grid; grid-template-columns:minmax(150px,240px) minmax(0,1fr); gap:clamp(18px,3vw,32px); align-items:center; }
+          .fb-isle-portrait { min-height:240px; display:grid; place-items:center; overflow:hidden; border:1px solid var(--fb-line); border-radius:16px; background:radial-gradient(ellipse at 50% 35%,#fff 0,#f1f7f6 75%); }
+          .fb-isle-portrait img { display:block; max-width:100%; width:auto; height:clamp(220px,38vw,380px); object-fit:contain; }
+          .fb-isle-no-portrait { margin:0; padding:24px; text-align:center; color:var(--fb-mute); }
+          .fb-isle-info { min-width:0; }
+          .fb-isle-status { font-size:1.12rem; font-weight:650; line-height:1.65; }
+          .fb-personal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:9px; margin-top:16px; }
+          .fb-personal-item { min-width:0; padding:12px 14px; border:1px solid var(--fb-line); border-radius:12px; background:var(--fb-pale); }
+          .fb-personal-item dt { color:var(--fb-mute); font-size:.83rem; margin-bottom:4px; }
+          .fb-personal-item dd { margin:0; font-weight:600; overflow-wrap:anywhere; }
+          .fb-phone-card { border-color:#c9e3e8; background:linear-gradient(120deg,#eff8fa,#fff); }
+          .fb-phone-card[data-state='pending'] { border-color:#e6d49f; background:linear-gradient(120deg,#fff8e9,#fff); }
+          .fb-phone-count { font-size:1.4rem; font-weight:700; margin:2px 0 6px !important; }
+          @media (max-width:520px) { .fb-isle-content { grid-template-columns:minmax(0,1fr); } .fb-isle-portrait { min-height:180px; } .fb-isle-portrait img { height:min(70vw,300px); } }
           .fb [hidden] { display:none !important; }
           @media (max-width:760px) { .fb-grid > .fb-card, .fb-grid > .fb-card.fb-feature, .fb-grid > .fb-card.fb-connection-card, .fb-grid > .fb-card.fb-isle-card { grid-column:span 6 !important; } }
           @media (max-width:520px) { .fb { padding:10px; } .fb-grid { grid-template-columns:minmax(0,1fr); gap:10px; } .fb-grid > .fb-card, .fb-grid > .fb-card.fb-wide, .fb-grid > .fb-card.fb-feature, .fb-grid > .fb-card.fb-connection-card, .fb-grid > .fb-card.fb-isle-card, .fb-grid > .fb-card.fb-metric { grid-column:1 !important; } .fb-card { padding:14px; } .fb-params { grid-template-columns:1fr; gap:2px; } .fb-params dd { margin-bottom:5px; } .fb-recent-entry { grid-template-columns:1fr; gap:6px; } }
@@ -210,6 +224,14 @@ function mountPanel(ctx, page) {
         const pendingList = document.createElement('div');
         pendingList.className = 'fb-list fb-pending-list';
         pendingCard.append(pendingList);
+        const phoneUnreadCard = card('小手機未讀');
+        phoneUnreadCard.classList.add('fb-phone-card');
+        phoneUnreadCard.dataset.state = 'clear';
+        const phoneCountText = document.createElement('p');
+        phoneCountText.className = 'fb-phone-count';
+        const phoneNote = document.createElement('p');
+        phoneNote.className = 'fb-muted';
+        phoneUnreadCard.append(phoneCountText, phoneNote);
         const recentCard = card('最近回合');
         recentCard.classList.add('fb-wide');
         const recentList = document.createElement('div');
@@ -217,7 +239,7 @@ function mountPanel(ctx, page) {
         recentCard.append(recentList);
         statusCard.classList.add('fb-connection-card');
         for (const metric of [idleCard, nextWakeCard, balanceCard, ghostCard]) metric.classList.add('fb-metric');
-        overviewGrid.append(pendingCard, statusCard, idleCard, nextWakeCard, balanceCard, ghostCard, recentCard, accessCard);
+        overviewGrid.append(pendingCard, phoneUnreadCard, statusCard, idleCard, nextWakeCard, balanceCard, ghostCard, recentCard, accessCard);
         overviewPage.append(overviewGrid);
 
         const islePage = document.createElement('section');
@@ -225,13 +247,29 @@ function mountPanel(ctx, page) {
         isleGrid.className = 'fb-grid';
         const isleCard = card('島上資料');
         isleCard.classList.add('fb-wide', 'fb-isle-data');
+        const isleContent = document.createElement('div');
+        isleContent.className = 'fb-isle-content';
+        const islePortrait = document.createElement('div');
+        islePortrait.className = 'fb-isle-portrait';
+        const portraitEmpty = document.createElement('p');
+        portraitEmpty.className = 'fb-isle-no-portrait';
+        portraitEmpty.textContent = '魚缸目前沒有提供可顯示的整套立繪。';
+        islePortrait.append(portraitEmpty);
+        const isleInfo = document.createElement('div');
+        isleInfo.className = 'fb-isle-info';
         const isleStatus = document.createElement('p');
         isleStatus.className = 'fb-isle-status';
         const isleUpdated = document.createElement('p');
         isleUpdated.className = 'fb-muted';
-        const isleList = document.createElement('ul');
-        isleList.className = 'fb-isle-list';
-        isleCard.append(isleStatus, isleUpdated, isleList);
+        const personalGrid = document.createElement('dl');
+        personalGrid.className = 'fb-personal-grid';
+        const personalEmpty = document.createElement('p');
+        personalEmpty.className = 'fb-muted';
+        personalEmpty.textContent = '魚缸目前沒有提供這些個人資料。';
+        personalGrid.append(personalEmpty);
+        isleInfo.append(isleStatus, isleUpdated, personalGrid);
+        isleContent.append(islePortrait, isleInfo);
+        isleCard.append(isleContent);
         isleGrid.append(isleCard);
         islePage.append(isleGrid);
 
@@ -284,8 +322,12 @@ function mountPanel(ctx, page) {
         wakeFields.append(autoGroup, manualGroup);
         const wakeInfo = document.createElement('p');
         wakeInfo.className = 'fb-muted';
-        wakeInfo.textContent = '喚醒設定只改變小鎮再次叫她的時間；不會改動回合內容或島上動作。';
-        wakeCard.append(wakeFields, wakeInfo);
+        wakeInfo.textContent = '自動喚醒設定變更後會自動保存，並從下一個成功的自主決定回合生效；已排定的下次喚醒不會倒改。手動喚醒冷卻只限制按鈕，不會改變她的自動喚醒時間。';
+        const wakeSaveStatus = document.createElement('p');
+        wakeSaveStatus.className = 'fb-muted';
+        wakeSaveStatus.setAttribute('role', 'status');
+        wakeSaveStatus.textContent = '自動喚醒設定變更後自動保存';
+        wakeCard.append(wakeFields, wakeInfo, wakeSaveStatus);
         const phoneCard = card('小手機通知');
         phoneCard.classList.add('fb-feature');
         const phoneFields = document.createElement('div');
@@ -388,9 +430,15 @@ function mountPanel(ctx, page) {
         let recentFingerprint = '';
         let settingsFingerprint = '';
         let settingsDirty = false;
+        let wakeSettingsDirty = false;
         let phoneSettingsDirty = false;
+        let wakeSaveTimer;
         let phoneSaveTimer;
         let accessCodeMessagePinned = false;
+        let portraitObjectUrl;
+        let portraitSource = '';
+        let portraitRequestSource = '';
+        ctx.own({ dispose() { if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl); } });
 
         async function call(method, args = []) {
           if (busy) return null;
@@ -415,17 +463,12 @@ function mountPanel(ctx, page) {
           const phoneCount = Number.isSafeInteger(data.pendingPhoneEvents) ? data.pendingPhoneEvents : 0;
           const total = consents.length + proposals.length;
           pendingCard.dataset.state = total ? 'pending' : 'clear';
-          pendingCount.textContent = total ? `${total} 項待確認` : phoneCount ? `沒有待確認 · ${phoneCount} 則小手機訊息待她查看` : '目前沒有待確認';
-          if (phoneCount > 0) {
-            const entry = document.createElement('article');
-            entry.className = 'fb-card';
-            const heading = document.createElement('h3');
-            heading.textContent = '小手機新訊息';
-            const desc = document.createElement('p');
-            desc.textContent = `${phoneCount} 則來訊尚未交給她查看；手動模式下可按上方「手動喚醒」。`;
-            entry.append(heading, desc);
-            pendingList.append(entry);
-          }
+          pendingCount.textContent = total ? `${total} 項待確認` : '目前沒有待確認';
+          phoneUnreadCard.dataset.state = phoneCount ? 'pending' : 'clear';
+          phoneCountText.textContent = `${phoneCount} 則`;
+          phoneNote.textContent = phoneCount
+            ? '尚未交給她查看；依設定的即時、摘要或手動模式處理。'
+            : '目前沒有未讀訊息。';
           for (const item of consents) {
             const entry = document.createElement('article');
             entry.className = 'fb-card';
@@ -529,12 +572,10 @@ function mountPanel(ctx, page) {
             statusText.className = data.status === '已連線' ? 'fb-good' : 'fb-bad';
             statusText.classList.add('fb-connection');
             if (page === 'overview') {
-              idleText.textContent = typeof data.idleForMs === 'number'
-                ? elapsedText(data.idleForMs) : '尚無自主決定回合紀錄';
-              if (data.lastAgencyAt) idleNote.textContent = `上次交卷：${new Date(data.lastAgencyAt).toLocaleString()}`;
-              nextWakeText.textContent = data.nextWakeAt
-                ? data.wakeInMs > 0 ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分鐘後` : '時間已到'
-                : '尚未排定';
+              const wakeDisplay = formatWakeDisplay(data);
+              idleText.textContent = wakeDisplay.interval;
+              idleNote.textContent = wakeDisplay.note;
+              nextWakeText.textContent = wakeDisplay.countdown;
             }
             wake.disabled = data.status !== '已連線' || data.wakeAfter > 0;
             wake.textContent = data.wakeAfter > 0
@@ -553,7 +594,7 @@ function mountPanel(ctx, page) {
             }
             const settings = data.settings ?? {};
             const settingsKey = JSON.stringify(settings);
-            if (page === 'settings' && settingsKey !== settingsFingerprint && !settingsDirty && !phoneSettingsDirty && !settingsPage.contains(document.activeElement)) {
+            if (page === 'settings' && settingsKey !== settingsFingerprint && !settingsDirty && !wakeSettingsDirty && !phoneSettingsDirty && !settingsPage.contains(document.activeElement)) {
               settingsFingerprint = settingsKey;
               autoInput.value = settings.autoWakeMinutes == null ? '0' : String(settings.autoWakeMinutes);
               manualInput.value = String(settings.manualWakeMinutes ?? 5);
@@ -604,19 +645,73 @@ function mountPanel(ctx, page) {
             isleStatus.textContent = isle.open === false ? '魚缸島目前未開放。' : '她目前不在島上。';
           }
           const updatedAt = Number(data.updatedAt);
+          const personalUpdatedAt = Number(data.personalUpdatedAt);
           isleUpdated.textContent = Number.isFinite(updatedAt) && updatedAt > 0
-            ? `更新於 ${new Date(updatedAt).toLocaleTimeString()}` : '尚未取得島上資料。';
-          isleList.replaceChildren();
-          const rows = isle.here === true && data.isle ? formatIsleList(data.isle) : [];
-          for (const row of rows) {
-            const item = document.createElement('li');
-            item.textContent = row;
-            isleList.append(item);
+            ? `島況 ${new Date(updatedAt).toLocaleTimeString()} · 個人資料 ${Number.isFinite(personalUpdatedAt) && personalUpdatedAt > 0 ? new Date(personalUpdatedAt).toLocaleTimeString() : '尚未取得'}`
+            : '尚未取得島上資料。';
+          personalGrid.replaceChildren();
+          const personal = data.personal ?? {};
+          const personalLabels = [
+            ['coin', '鯨幣'], ['ticket', '飯票'], ['exchangeRate', '兌換所匯率'],
+            ['identity', '身份'], ['residence', '住處'], ['location', '位置'],
+          ];
+          for (const [key, label] of personalLabels) {
+            const value = personal[key];
+            if (typeof value !== 'string' || !value.trim()) continue;
+            const item = document.createElement('div');
+            item.className = 'fb-personal-item';
+            const term = document.createElement('dt');
+            term.textContent = label;
+            const definition = document.createElement('dd');
+            definition.textContent = value;
+            item.append(term, definition);
+            personalGrid.append(item);
           }
-          if (!isleList.childElementCount) {
-            const empty = document.createElement('li');
-            empty.textContent = isle.here === true ? '目前沒有可讀的島上資料。' : '她上島後，近況會顯示在這裡。';
-            isleList.append(empty);
+          if (!personalGrid.childElementCount) personalGrid.append(personalEmpty);
+          const portraitUrl = typeof data.portrait?.full === 'string' ? data.portrait.full : '';
+          if (portraitUrl && portraitSource !== portraitUrl && portraitRequestSource !== portraitUrl) {
+            portraitRequestSource = portraitUrl;
+            portraitEmpty.textContent = '正在載入整套立繪…';
+            islePortrait.replaceChildren(portraitEmpty);
+            void ctx.invokeBinary('portraitImage').then((blob) => {
+              if (ctx.signal.aborted || portraitRequestSource !== portraitUrl) return;
+              portraitRequestSource = '';
+              if (blob.type !== 'image/webp' || !blob.size) {
+                portraitEmpty.textContent = '立繪圖片暫時無法載入。';
+                return;
+              }
+              if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
+              portraitObjectUrl = URL.createObjectURL(blob);
+              portraitSource = portraitUrl;
+              const image = document.createElement('img');
+              image.src = portraitObjectUrl;
+              image.alt = '她在魚缸島上的整套立繪';
+              image.addEventListener('error', () => {
+                if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
+                portraitObjectUrl = undefined;
+                portraitSource = '';
+                islePortrait.replaceChildren(portraitEmpty);
+                portraitEmpty.textContent = '立繪圖片暫時無法顯示。';
+              }, { once: true, signal: ctx.signal });
+              islePortrait.replaceChildren(image);
+            }).catch(() => {
+              if (ctx.signal.aborted || portraitRequestSource !== portraitUrl) return;
+              portraitRequestSource = '';
+              portraitEmpty.textContent = '立繪圖片暫時無法載入。';
+            });
+          } else if (!portraitUrl) {
+            if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
+            portraitObjectUrl = undefined;
+            portraitSource = '';
+            portraitRequestSource = '';
+            portraitEmpty.textContent = isle.here === true
+              ? '魚缸目前沒有提供可顯示的整套立繪。'
+              : '她上島後，這裡會顯示魚缸提供的整套立繪。';
+            islePortrait.replaceChildren(portraitEmpty);
+          } else if (portraitSource === portraitUrl) {
+            // Keep the existing object URL while the status and personal data refresh.
+          } else {
+            portraitEmpty.textContent = '正在載入整套立繪…';
           }
         }
 
@@ -625,6 +720,43 @@ function mountPanel(ctx, page) {
           phoneSaveStatus.textContent = '變更已暫存，正在自動保存…';
           clearTimeout(phoneSaveTimer);
           phoneSaveTimer = setTimeout(() => { void savePhoneSettings(); }, 500);
+        }
+
+        function scheduleWakeSettingsSave() {
+          wakeSettingsDirty = true;
+          wakeSaveStatus.textContent = '變更已暫存，正在自動保存…';
+          clearTimeout(wakeSaveTimer);
+          wakeSaveTimer = setTimeout(() => { void saveWakeSettings(); }, 500);
+        }
+
+        async function saveWakeSettings() {
+          if (ctx.signal.aborted) return;
+          const autoRaw = autoInput.value.trim();
+          const autoValue = Number(autoRaw);
+          const manualValue = Number(manualInput.value);
+          const autoValid = autoRaw !== '' && Number.isInteger(autoValue) && (autoValue === 0 || (autoValue >= 5 && autoValue <= 480));
+          const manualValid = Number.isInteger(manualValue) && manualValue >= 5 && manualValue <= 60;
+          if (!autoValid || !manualValid) {
+            wakeSaveStatus.textContent = '自動間隔填 0 或 5–480；手動冷卻填 5–60 分鐘，修正後會自動保存。';
+            return;
+          }
+          if (busy) {
+            wakeSaveTimer = setTimeout(() => { void saveWakeSettings(); }, 500);
+            return;
+          }
+          wakeSaveStatus.textContent = '正在自動保存…';
+          const result = await call('saveSettings', [{
+            autoWakeMinutes: autoValue === 0 ? null : autoValue,
+            manualWakeMinutes: manualValue,
+          }]);
+          if (result?.ok) {
+            wakeSettingsDirty = false;
+            settingsFingerprint = JSON.stringify(result.settings);
+            wakeSaveStatus.textContent = '已保存；新的間隔在下一個成功回合生效。';
+          } else {
+            wakeSettingsDirty = true;
+            wakeSaveStatus.textContent = result?.message ?? '自動保存失敗，請稍後再改一次。';
+          }
         }
 
         async function savePhoneSettings() {
@@ -677,6 +809,7 @@ function mountPanel(ctx, page) {
         }, { signal: ctx.signal });
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
+          clearTimeout(wakeSaveTimer);
           clearTimeout(phoneSaveTimer);
           formStatus.textContent = '正在儲存…';
           const autoWakeMinutes = Number(autoInput.value) === 0 ? null : Number(autoInput.value);
@@ -687,14 +820,17 @@ function mountPanel(ctx, page) {
           }]);
           if (result?.ok) {
             settingsDirty = false;
+            wakeSettingsDirty = false;
             phoneSettingsDirty = false;
             settingsFingerprint = JSON.stringify(result.settings);
             phoneSaveStatus.textContent = '已自動保存';
+            wakeSaveStatus.textContent = '已保存；新的間隔在下一個成功回合生效。';
           }
           formStatus.textContent = result?.message ?? '設定未儲存。';
         }, { signal: ctx.signal });
         form.addEventListener('input', (event) => {
-          if (event.target !== phoneModeInput && event.target !== phoneDigestInput) settingsDirty = true;
+          if (event.target === autoInput || event.target === manualInput) scheduleWakeSettingsSave();
+          else if (event.target !== phoneModeInput && event.target !== phoneDigestInput) settingsDirty = true;
         }, { signal: ctx.signal });
         ctx.root.replaceChildren(style, root);
         void renderLocal();
@@ -771,6 +907,50 @@ export function describeRecentAction(turn) {
   if (action === 'visit' && destination) return `決定去「${destination}」串門。`;
   if (action === 'walk' && destination) return `決定前往「${destination}」。`;
   return `決定${label}。`;
+}
+
+export function formatWakeDisplay(data = {}) {
+  const configured = Number.isInteger(data.settings?.autoWakeMinutes) && data.settings.autoWakeMinutes > 0
+    ? data.settings.autoWakeMinutes : null;
+  const mode = data.nextWakeMode === 'ai' || data.nextWakeMode === 'fixed' ? data.nextWakeMode : undefined;
+  let scheduled = Number.isInteger(data.nextWakeMinutes) && data.nextWakeMinutes >= 5 && data.nextWakeMinutes <= 480
+    ? data.nextWakeMinutes : undefined;
+  if (scheduled === undefined && data.nextWakeAt && data.lastAgencyAt) {
+    const inferred = Math.round((data.nextWakeAt - data.lastAgencyAt) / 60_000);
+    if (Number.isFinite(inferred) && inferred > 0) scheduled = inferred;
+  }
+
+  let interval;
+  let note;
+  if (configured !== null) {
+    interval = `${configured} 分鐘`;
+    if (!data.nextWakeAt) {
+      note = `固定設定 ${configured} 分鐘；下一個成功回合交卷時開始排程。`;
+    } else if (mode === 'fixed' && scheduled === configured) {
+      note = `固定 ${configured} 分鐘；AI 回覆其他時間時，擴展會以這個設定送交小鎮。`;
+    } else {
+      const previous = scheduled === undefined ? '既有' : mode === 'ai' ? `AI 選的 ${scheduled} 分鐘` : mode === 'fixed' ? `固定的 ${scheduled} 分鐘` : `既有 ${scheduled} 分鐘`;
+      note = `目前固定設定 ${configured} 分鐘；這次倒數仍是${previous}排程，下一個成功回合才套用新設定。`;
+    }
+  } else if (mode === 'ai' && scheduled !== undefined) {
+    interval = `${scheduled} 分鐘`;
+    note = `這次由 AI 選擇 ${scheduled} 分鐘後再醒。`;
+  } else if (mode === 'fixed' && scheduled !== undefined) {
+    interval = '由 AI 決定';
+    note = `目前已改為由 AI 決定；這次倒數仍按固定 ${scheduled} 分鐘排定，下一個成功回合才由 AI 選時間。`;
+  } else if (scheduled !== undefined) {
+    interval = '由 AI 決定';
+    note = `目前倒數約 ${scheduled} 分鐘；舊排程來源未記錄，之後的設定會在下一個成功回合生效。`;
+  } else {
+    interval = '由 AI 決定';
+    note = '取得自主決定回合並成功交卷後，會顯示本次安排。';
+  }
+
+  const countdown = data.nextWakeAt
+    ? typeof data.wakeInMs === 'number' && data.wakeInMs > 0
+      ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分鐘後` : '時間已到'
+    : '尚未排定';
+  return { interval, note, countdown };
 }
 
 const ISLE_LABELS = {
@@ -908,15 +1088,4 @@ function present(value, key) {
   if (key === 'game' && typeof value === 'string') return GAME_NAMES[value] ?? value;
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);
-}
-
-function elapsedText(milliseconds) {
-  const totalMinutes = Math.max(0, Math.floor(milliseconds / 60_000));
-  if (totalMinutes < 60) return `${totalMinutes} 分鐘`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours < 24) return minutes ? `${hours} 小時 ${minutes} 分鐘` : `${hours} 小時`;
-  const days = Math.floor(hours / 24);
-  const remainingHours = hours % 24;
-  return remainingHours ? `${days} 天 ${remainingHours} 小時` : `${days} 天`;
 }

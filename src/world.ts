@@ -13,7 +13,9 @@ const ISLE_PANEL = 'isle';
 const PROPOSAL_TTL = 600_000;
 const MAX_RECENT_TURNS = 10;
 const DASHBOARD_REFRESH = 60_000;
-const ISLE_REFRESH = 120_000;
+const PORTRAIT_REFRESH = 10 * 60_000;
+const PERSONAL_REFRESH = 5 * 60_000;
+const MAX_SPRITE_IMAGE_BYTES = 128 * 1024;
 const ENV_PROMPT = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 export const TURN_EVENT = ID + '.turn';
 export const SUBMIT: Omit<ToolDef, 'handler'> = {
@@ -76,8 +78,14 @@ type Runtime = {
   phoneWakeAttemptAt: number;
   lastAgencyAt?: number;
   nextWakeAt?: number;
+  nextWakeMinutes?: number;
+  nextWakeMode?: 'ai' | 'fixed';
   isleLookCalls: number[];
-  overview?: { updatedAt: number; isleUpdatedAt: number; status: ObjectData; isle?: ObjectData; error?: string };
+  overview?: {
+    updatedAt: number; portraitUpdatedAt: number; personalUpdatedAt: number; status: ObjectData;
+    portrait?: ObjectData; personal?: ObjectData; error?: string;
+  };
+  portraitBytes?: { url: string; base64: string };
   overviewJob?: Promise<void>;
   status: string;
   eventStatus: string;
@@ -86,6 +94,62 @@ type SecretAccess = {
   get: (name: string) => string;
   store: (name: string, value: string) => void;
 };
+
+export function safeSpriteImageUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.hostname !== 'fishbowltown.com' || url.port
+      || url.username || url.password || url.search || url.hash
+      || !url.pathname.startsWith('/town/api/outside/look/img/')) return;
+    const [id, version, image] = url.pathname.slice('/town/api/outside/look/img/'.length).split('/');
+    const safeSegment = (segment: string | undefined) => {
+      if (!segment || !/^[A-Za-z0-9._~:%-]+$/u.test(segment)) return false;
+      try {
+        const decoded = decodeURIComponent(segment);
+        return decoded !== '.' && decoded !== '..' && !/[\\/\u0000-\u001f]/u.test(decoded);
+      } catch { return false; }
+    };
+    if (!safeSegment(id) || !safeSegment(version) || !['full.webp', 'face.webp', 'angles.webp'].includes(image ?? '')) return;
+    return url.href;
+  } catch { return; }
+}
+
+export function summarizePersonalIsle(data: unknown): ObjectData {
+  const lines: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === 'string') lines.push(...value.split(/[\r\n;；。]+/u));
+    else if (typeof value === 'number') lines.push(String(value));
+  };
+  if (record(data)) {
+    add(data.text);
+    if (Array.isArray(data.items)) for (const item of data.items) {
+      if (typeof item === 'string' || typeof item === 'number') add(item);
+      else if (record(item)) {
+        const label = item.name ?? item.title ?? item.label ?? item.field ?? item.key;
+        const value = item.value ?? item.text ?? item.line ?? item.description ?? item.desc ?? item.content;
+        if (typeof label === 'string' && (typeof value === 'string' || typeof value === 'number')) add(`${label}：${value}`);
+        else for (const [key, child] of Object.entries(item)) {
+          if (typeof child === 'string' || typeof child === 'number') add(`${key}：${child}`);
+        }
+      }
+    }
+  } else add(data);
+
+  const found: ObjectData = {};
+  for (const raw of lines) {
+    const line = raw.replace(/```[\s\S]*?```|`[^`]*`/gu, '').replace(/\s+/gu, ' ').trim();
+    if (!line || line.length > 240) continue;
+    if (/^(?:鲸币|鯨幣|coin)\s*[:：]?\s*\S/iu.test(line)) found.coin ??= line;
+    else if (/^(?:饭票|飯票|meal[_ ]?tickets?)\s*[:：]?\s*\S/iu.test(line)) found.ticket ??= line;
+    else if (/(?:兑换所|兌換所|汇率|匯率|卖回饭票|賣回飯票|exchange[_ ]?rate)/iu.test(line)) found.exchangeRate ??= line;
+    else if (/^(?:身份|identity)\s*[:：]?\s*\S/iu.test(line)) found.identity ??= line;
+    else if (/^(?:住|住所|住址|居住地|residence)\s*[:：]?\s*\S/iu.test(line)) found.residence ??= line;
+    else if (/^在\s+\S/u.test(line) && !/^在\s*(?:鱼缸岛|魚缸島|岛上|島上)/u.test(line)) found.location ??= line;
+    else if (/^(?:位置|所在地|location)\s*[:：]?\s*\S/iu.test(line)) found.location ??= line;
+  }
+  return found;
+}
 
 function summarizeRecentTurn(turn: Turn, answer: string, api: Town): string {
   if (turn.kind === 'visit') return '在串門時回覆了對方。';
@@ -119,7 +183,7 @@ function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
   const parts: string[] = [];
   if (typeof receipt.ok === 'boolean') parts.push(receipt.ok ? '操作回執：成功' : '操作回執：未成功');
   if (typeof receipt.code === 'string') parts.push('代碼：' + receipt.code);
-  if (typeof receipt.reason === 'string') parts.push('原因：' + receipt.reason);
+  if (typeof receipt.reason === 'string') parts.push('原因：' + correctTownPageName(receipt.reason));
   if (typeof receipt.state === 'string') parts.push('狀態：' + receipt.state);
   if (record(receipt.where)) {
     const place = receipt.where.place_name ?? receipt.where.game_zh ?? receipt.where.name;
@@ -131,7 +195,7 @@ function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
   if (Array.isArray(receipt.fields)) for (const item of receipt.fields) {
     if (!record(item) || typeof item.field !== 'string') continue;
     const state = typeof item.state === 'string' ? item.state : '狀態未知';
-    const reason = typeof item.reason === 'string' ? `：${item.reason}` : '';
+    const reason = typeof item.reason === 'string' ? `：${correctTownPageName(item.reason)}` : '';
     parts.push(`${item.field} 欄位${state}${reason}`);
   }
   if (record(receipt.want)) {
@@ -140,6 +204,10 @@ function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
     parts.push(`她的想法${state}${reason}`);
   }
   return api.redact(parts.join('；')).slice(0, 800);
+}
+
+function correctTownPageName(value: string): string {
+  return value.replace(/主人(?:页|頁)的「(?:战绩|戰績)」/gu, '主人頁的「動態」');
 }
 
 function turnErrorText(error: TownError, api: Town): string {
@@ -224,6 +292,7 @@ export class FishbowlWorld implements World {
       recentTurns: [], stateReady: true, wakeAt: 0, status: '正在連線', eventStatus: '',
       phoneWakeAttemptAt: 0,
       lastAgencyAt: state.current.lastAgencyAt, nextWakeAt: state.current.nextWakeAt,
+      nextWakeMinutes: state.current.nextWakeMinutes, nextWakeMode: state.current.nextWakeMode,
       isleLookCalls: [...state.current.isleLookCalls],
     };
     this.running = run;
@@ -248,12 +317,23 @@ export class FishbowlWorld implements World {
       : !this.codeConfigured || status === '已停止' ? 'offline'
       : status === '已連線' ? 'online'
         : status === '正在連線' ? 'loading' : 'error';
+    const pendingCount = run
+      ? run.state.current.consents.length
+        + [...run.proposals.values()].filter((item) => item.expiresAt > Date.now()).length
+      : 0;
     return {
-      lamps: [{
-        label: '魚缸小鎮',
-        state: lampState,
-        hint: status,
-      }],
+      lamps: [
+        { label: '魚缸小鎮', state: lampState, hint: status },
+        {
+          label: '待確認事項',
+          state: lampState === 'error' ? 'error' : !run || lampState === 'offline' ? 'offline'
+            : pendingCount ? 'loading' : lampState,
+          hint: pendingCount ? `${pendingCount} 項待主人處理`
+            : lampState === 'online' ? '目前沒有待確認事項'
+              : lampState === 'error' ? '暫時無法讀取待確認事項'
+                : '尚未連線，無法讀取待確認事項',
+        },
+      ],
       panels: [
         { id: OVERVIEW_PANEL, title: '總覽' },
         { id: ISLE_PANEL, title: '島上資料' },
@@ -268,7 +348,7 @@ export class FishbowlWorld implements World {
           multiline: true,
         }, {
           name: 'fishbowltown.autoWakeInterval',
-          description: '自動喚醒設定；由 AI 決定或固定間隔。',
+          description: '自動喚醒設定。顯示「由她依回合決定」代表 0／AI 自主模式，AI 可選 next_wake；顯示「固定每 N 分鐘」代表主人指定的固定間隔，AI 不能更改，擴展會以 N 覆蓋答案中的 next_wake。',
         }, {
           name: 'fishbowltown.manualWakeCooldown',
           description: '面板手動喚醒按鈕的冷卻時間。',
@@ -296,6 +376,8 @@ export class FishbowlWorld implements World {
           wakeAfter: Math.max(0, (run?.wakeAt ?? 0) - Date.now()),
           lastAgencyAt: run?.lastAgencyAt,
           nextWakeAt: run?.nextWakeAt,
+          nextWakeMinutes: run?.nextWakeMinutes,
+          nextWakeMode: run?.nextWakeMode,
           idleForMs: run?.lastAgencyAt ? Math.max(0, Date.now() - run.lastAgencyAt) : undefined,
           wakeInMs: run?.nextWakeAt ? Math.max(0, run.nextWakeAt - Date.now()) : undefined,
           settings: run?.state.current.settings ?? this.promptSettings,
@@ -305,6 +387,7 @@ export class FishbowlWorld implements World {
         if (method === 'saveTownCode') return this.saveTownCode(args[0]);
         if (!run) return { message: '魚缸島尚未連線。' };
         if (method === 'overview') return this.overview(run);
+        if (method === 'portraitImage') return this.portraitImage(run);
         if (method === 'saveSettings') return this.saveSettings(run, args[0]);
         if (method === 'wake') return this.wake(run);
         if (method === 'consent') return this.consent(run, args[0], args[1]);
@@ -401,7 +484,9 @@ export class FishbowlWorld implements World {
     if (typeof raw !== 'string' || Buffer.byteLength(raw) > 128_000) {
       return { failed: true as const, text: '答案無效或超過傳輸大小限制。' };
     }
-    const result = validateAnswer(turn, raw, run.state.current.settings.autoWakeMinutes, suppliedFields);
+    const autoWakeMinutes = run.state.current.settings.autoWakeMinutes;
+    const autoWakeMode: 'ai' | 'fixed' = autoWakeMinutes == null ? 'ai' : 'fixed';
+    const result = validateAnswer(turn, raw, autoWakeMinutes, suppliedFields);
     if ('error' in result) return { failed: true as const, text: result.error };
     turn.submitting = true;
     this.setRecentTurnStatus(run, turn.id, '處理中');
@@ -424,7 +509,7 @@ export class FishbowlWorld implements World {
           this.setRecentTurnStatus(run, turn.id, '已提交');
           const completed = run.recentTurns.find((item) => item.id === turn.id);
           if (completed) completed.summary = summarizeRecentTurn(turn, result.answer, run.api);
-          if (turn.kind === 'agency') await this.recordAgencyWake(run, result.answer);
+          if (turn.kind === 'agency') await this.recordAgencyWake(run, result.answer, autoWakeMode, autoWakeMinutes);
           if (!result.proposal) {
             const receipt = summarizeReceipt(response, run.api);
             const lead = turn.kind === 'activity' || turn.kind === 'visit'
@@ -541,18 +626,24 @@ export class FishbowlWorld implements World {
     await run.state.update((state) => ({ ...state, pendingPhoneEvents: 0, phonePendingSince: undefined }));
   }
 
-  private async recordAgencyWake(run: Runtime, answer: string): Promise<void> {
-    let minutes = 120;
+  private async recordAgencyWake(run: Runtime, answer: string, mode: 'ai' | 'fixed', fixedMinutes?: number | null): Promise<void> {
+    let minutes = mode === 'fixed' && fixedMinutes != null
+      ? Math.max(5, Math.min(480, Math.round(fixedMinutes))) : 120;
     try {
       const parsed: unknown = JSON.parse(answer);
-      if (record(parsed) && typeof parsed.next_wake === 'number' && Number.isFinite(parsed.next_wake)) {
+      if (mode === 'ai' && record(parsed) && typeof parsed.next_wake === 'number' && Number.isFinite(parsed.next_wake)) {
         minutes = Math.max(5, Math.min(480, Math.round(parsed.next_wake)));
       }
     } catch { /* validated agency answers are JSON */ }
     const at = Date.now();
     run.lastAgencyAt = at;
+    run.nextWakeMinutes = minutes;
+    run.nextWakeMode = mode;
     run.nextWakeAt = at + minutes * 60_000;
-    try { await run.state.update((state) => ({ ...state, lastAgencyAt: at, nextWakeAt: run.nextWakeAt })); }
+    try { await run.state.update((state) => ({
+      ...state, lastAgencyAt: at, nextWakeAt: run.nextWakeAt,
+      nextWakeMinutes: minutes, nextWakeMode: mode,
+    })); }
     catch { /* town accepted the turn; keep the schedule in memory if local storage fails */ }
   }
 
@@ -676,33 +767,47 @@ export class FishbowlWorld implements World {
       run.overviewJob = (async () => {
         try {
           const raw = await run.api.request('status', run.stop.signal, undefined, 10_000);
-          const isleStatus = record(raw.isle) ? raw.isle : undefined;
           const status: ObjectData = {};
           for (const key of [
             'outside_state', 'status', 'now_line', 'now_at', 'isle', 'piggy_yuan', 'balance_yuan',
             'piggy_known', 'piggy_stale', 'piggy_as_of', 'piggy_note', 'ghost_today',
           ]) if (raw[key] !== undefined) status[key] = raw[key];
-          let isle = run.overview?.isle;
-          let isleUpdatedAt = run.overview?.isleUpdatedAt ?? 0;
-          if (isleStatus?.here === true && now - isleUpdatedAt >= ISLE_REFRESH) {
-            const result = await this.isleLook(run, { topic: '我的' });
-            if ('failed' in result) throw new Error('isle/look unavailable');
-            isle = result.data as ObjectData;
-            isleUpdatedAt = now;
-          } else if (isleStatus?.here !== true) {
-            isle = undefined;
+          let portrait = run.overview?.portrait;
+          let portraitUpdatedAt = run.overview?.portraitUpdatedAt ?? 0;
+          if (now - portraitUpdatedAt >= PORTRAIT_REFRESH) {
+            try {
+              const look = await run.api.request('look', run.stop.signal, undefined, 10_000);
+              const images = record(look.images) ? look.images : {};
+              const full = safeSpriteImageUrl(images.full);
+              portrait = full ? { full, ...(typeof look.name === 'string' ? { name: look.name } : {}) } : undefined;
+              portraitUpdatedAt = now;
+            } catch {
+              // A hidden or not-yet-created sprite is an empty state, not a dashboard failure.
+              portrait = undefined;
+              portraitUpdatedAt = now;
+            }
+          }
+          let personal = run.overview?.personal;
+          let personalUpdatedAt = run.overview?.personalUpdatedAt ?? 0;
+          if (now - personalUpdatedAt >= PERSONAL_REFRESH) {
+            const result = await this.isleLook(run, { topic: '我的' }, run.stop.signal, 8_000);
+            if (!('failed' in result) && record(result.data)) personal = summarizePersonalIsle(result.data);
+            personalUpdatedAt = now;
+          }
+          if (run.portraitBytes && run.portraitBytes.url !== (record(portrait) ? portrait.full : undefined)) {
+            run.portraitBytes = undefined;
           }
           const cleanedStatus = JSON.parse(run.api.redact(JSON.stringify(status))) as ObjectData;
-          const cleanedIsle = isle === undefined ? undefined
-            : JSON.parse(run.api.redact(JSON.stringify(isle))) as ObjectData;
           run.overview = {
-            updatedAt: now, isleUpdatedAt, status: cleanedStatus,
-            ...(cleanedIsle ? { isle: cleanedIsle } : {}),
+            updatedAt: now, portraitUpdatedAt, personalUpdatedAt, status: cleanedStatus,
+            ...(portrait ? { portrait } : {}),
+            ...(personal ? { personal } : {}),
           };
         } catch {
           run.overview = {
-            updatedAt: now, isleUpdatedAt: run.overview?.isleUpdatedAt ?? 0,
-            status: run.overview?.status ?? {}, isle: run.overview?.isle,
+            updatedAt: now, portraitUpdatedAt: run.overview?.portraitUpdatedAt ?? 0,
+            personalUpdatedAt: run.overview?.personalUpdatedAt ?? 0,
+            status: run.overview?.status ?? {}, portrait: run.overview?.portrait, personal: run.overview?.personal,
             error: '暫時無法同步魚缸近況。',
           };
         }
@@ -714,10 +819,38 @@ export class FishbowlWorld implements World {
     if (!overview) return { status: {}, error: '暫時無法同步魚缸近況。' };
     return {
       status: overview.status,
-      isle: overview.isle,
+      portrait: overview.portrait,
+      personal: overview.personal,
+      personalUpdatedAt: overview.personalUpdatedAt,
       updatedAt: overview.updatedAt,
       error: overview.error,
     };
+  }
+
+  private async portraitImage(run: Runtime): Promise<ObjectData> {
+    await this.overview(run);
+    const url = safeSpriteImageUrl(record(run.overview?.portrait) ? run.overview?.portrait.full : undefined);
+    if (!url) return { message: '魚缸目前沒有提供可顯示的整套立繪。' };
+    if (run.portraitBytes?.url === url) return { $binary: { mime: 'image/webp', base64: run.portraitBytes.base64 } };
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'image/webp' }, redirect: 'error',
+        signal: AbortSignal.any([run.stop.signal, AbortSignal.timeout(8_000)]),
+      });
+      const contentType = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+      const contentLength = Number(response.headers.get('Content-Length'));
+      if (!response.ok || contentType !== 'image/webp'
+        || (Number.isFinite(contentLength) && contentLength > MAX_SPRITE_IMAGE_BYTES)) {
+        return { message: '立繪圖片暫時無法載入。' };
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (!bytes.length || bytes.length > MAX_SPRITE_IMAGE_BYTES) return { message: '立繪圖片大小不符合限制。' };
+      const base64 = bytes.toString('base64');
+      run.portraitBytes = { url, base64 };
+      return { $binary: { mime: 'image/webp', base64 } };
+    } catch {
+      return { message: '立繪圖片暫時無法載入。' };
+    }
   }
 }
 
