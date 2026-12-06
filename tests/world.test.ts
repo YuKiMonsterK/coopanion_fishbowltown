@@ -122,6 +122,10 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
     });
     if (route === 'isle/look') {
       const request = JSON.parse(String(init?.body ?? '{}')) as { read?: { topic?: string; spot?: string } };
+      if (request.read?.topic === '怎么做') return body({ text: '查看用 isle/look：请填地点。' });
+      if (request.read?.topic === '田') return Response.json({
+        code: 'TOWN_RATE_LIMITED', reason: `稍候 ${CODE}`, retry_after: 29,
+      }, { status: 429 });
       if (request.read?.topic === '样子' && request.read.spot === 'B-0348') return body({ ok: true, text: '楼的门面有木窗。' });
       if (request.read?.topic === '我的') return body({ text: '鲸币 993；饭票 ¥13.800；兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）；身份 外来的鱼；在 环岛小火车边上（约16米）；住 民宿（加铺）（不收钱）；我的习惯：还没写；串门：去她家敲门，她在家就进屋' });
       return body({ text: '岛上有一间小店', items: ['小店'] });
@@ -506,6 +510,60 @@ describe('Fishbowl World', () => {
     expect(look).toHaveLength(1);
     expect(look[0].init?.method).toBe('POST');
     expect(JSON.parse(String(look[0].init?.body))).toEqual({ read: { topic: '样子', spot: 'B-0348' } });
+  });
+
+  it('uses the official default topic and forwards extra lookup filters without replacing routing fields', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    const look = h.world.tools().find((item) => item.name === 'fishbowltown_look')!.handler;
+    expect(await look({}, call)).toMatchObject({ text: expect.stringContaining('鲸币 993') });
+    expect(await look({ more: '[]' }, call)).toMatchObject({ failed: true, text: expect.stringContaining('BAD_ARGS') });
+    await look({ topic: '样子', spot: 'B-0348', more: JSON.stringify({
+      spot: '别处', category: '  有木窗  ', page: 2, available: false, nested: { n: 1 },
+      topic: '地', do: 'act', turn_id: 'other',
+    }) }, call);
+    expect(h.requests.filter(({ url }) => url === BASE + 'isle/look').map(({ init }) => JSON.parse(String(init?.body)))).toEqual([
+      { read: { topic: '我的' } },
+      { read: { topic: '样子', spot: 'B-0348', category: '有木窗', page: 2, available: false } },
+    ]);
+  });
+
+  it('names the Coopanion tools in native isle instructions and returns lookup errors without submission wording', async () => {
+    const value = turn();
+    value.packet.messages[0].content = '查看用 isle/read；本回合允许时可按 isle/act 的动作格式回答。';
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const event = String(await h.push.mock.calls[0][0].render());
+    expect(event).toContain(JSON.stringify(value.packet.messages[0]));
+    expect(event).toContain('查询用 fishbowltown_look');
+    expect(event).toContain('提供当前 turn_id');
+    expect(event).toContain('依 hint 把动作填写到答案的 world，由 fishbowltown_submit 交卷');
+    const look = h.world.tools().find((item) => item.name === 'fishbowltown_look')!.handler;
+    expect(await look({ topic: '怎么做' }, call)).toMatchObject({ text: expect.stringContaining('查询用 fishbowltown_look') });
+    const limited = await look({ topic: '田' }, call);
+    expect(limited).toMatchObject({ failed: true, text: expect.stringContaining('29 秒后再试') });
+    expect(limited).toMatchObject({ text: expect.stringContaining('TOWN_RATE_LIMITED') });
+    expect(JSON.stringify(limited)).not.toMatch(/未交卷|fbo_synthetic_for_tests/);
+  });
+
+  it.each([
+    ['她这次什么也没做', '未执行'],
+    ['第一站没收下', '有未完成事项'],
+  ])('keeps the turn submitted when the Town reports %s', async (reason, receipt) => {
+    const h = harness();
+    h.setSubmitResponse(body({ ok: true, receipt: { ok: true, reason, where: { spot_name: '半帆说书馆' } } }));
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const submit = h.world.tools().find((item) => item.name === 'fishbowltown_submit')!.handler;
+    const result = await submit({ turn_id: 'ot_synthetic', answer: '{"action":"none"}' }, call);
+    expect(result).toContain('交卷成功');
+    expect(result).toContain('操作回执：' + receipt);
+    expect(result).toContain('地点：半帆说书馆');
+    expect(result).not.toContain('操作回执：成功');
+    expect(await h.invoke('overview', 'status', [])).toMatchObject({
+      recentTurns: [expect.objectContaining({ status: '已提交', receipt })],
+    });
   });
 
   it('uses the official turn-bound read endpoint without posting an answer', async () => {

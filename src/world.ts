@@ -36,7 +36,7 @@ export const SUBMIT: Omit<ToolDef, 'handler'> = {
   },
 };
 export const LOOK: Omit<ToolDef, 'handler'> = {
-  name: ID + '_look', description: '只读查询岛上信息。当前自主回合可用 turn_id 在交卷前查询；不填就走独立逛岛查询。查「样子」要填 spot（店号、地号、楼号或地名）。',
+  name: ID + '_look', description: '只读查询岛上信息。当前自主回合可用 turn_id 在交卷前查询；不填就走独立逛岛查询。默认查「我的」；查「样子」要填 spot（店号、地号、楼号或地名）。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
@@ -49,7 +49,8 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
       verb: { type: 'string', maxLength: 80 },
       filter: { type: 'string', maxLength: 80 },
       page: { type: 'integer', minimum: 1, maximum: 100 },
-    }, required: ['topic'],
+      more: { type: 'string', maxLength: 2000, description: '小镇指南列出的其他筛选，填 JSON 对象字串。单独填写的参数优先。' },
+    },
   },
 };
 const JINGYU_SECTIONS = ['feed', 'messages', 'people', 'me', 'all'];
@@ -90,7 +91,7 @@ type RecentTurn = {
   competitionWake?: boolean;
   missedCount?: number;
   missedMoves?: string[];
-  receipt?: '成功' | '未成功' | '等待结果' | '结果未确认';
+  receipt?: '成功' | '未成功' | '未执行' | '有未完成事项' | '等待结果' | '结果未确认';
   summary?: string;
 };
 type Runtime = {
@@ -217,23 +218,31 @@ function operationReceipt(response: ObjectData): ObjectData | undefined {
   return nested ?? (directHasReceipt ? response : undefined);
 }
 
-function awaitsResult(receipt: ObjectData | undefined): boolean {
-  return receipt?.ok === true && (receipt.state === 'waiting' || receipt.state === 'knocking');
+function receiptOutcome(receipt: ObjectData | undefined): NonNullable<RecentTurn['receipt']> {
+  if (receipt?.ok === false) return '未成功';
+  if (receipt?.ok !== true) return '结果未确认';
+  if (receipt.state === 'waiting' || receipt.state === 'knocking') return '等待结果';
+  if (typeof receipt.reason === 'string') {
+    if (/没收下|没找到|找不到|去不了|办不了|不收|不认|没办成|去掉了/u.test(receipt.reason)) return '有未完成事项';
+    if (/什么也没做/u.test(receipt.reason)) return '未执行';
+  }
+  return '成功';
 }
 
 function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
   const receipt = operationReceipt(response);
   if (!receipt) return;
   const parts: string[] = [];
-  if (awaitsResult(receipt)) parts.push('已受理，等待结果');
-  else if (typeof receipt.ok === 'boolean') parts.push(receipt.ok ? '操作回执：成功' : '操作回执：未成功');
+  const outcome = receiptOutcome(receipt);
+  if (outcome === '等待结果') parts.push('已受理，等待结果');
+  else if (outcome !== '结果未确认') parts.push('操作回执：' + outcome);
   if (typeof receipt.code === 'string') parts.push('代码：' + receipt.code);
   if (typeof receipt.reason === 'string') parts.push('原因：' + receipt.reason);
   if (typeof receipt.state === 'string') parts.push('状态：' + receipt.state);
-  if (record(receipt.where)) {
-    const place = receipt.where.place_name ?? receipt.where.game_zh ?? receipt.where.name;
-    if (typeof place === 'string') parts.push('地点：' + place);
-  }
+  const where = receipt.where;
+  const place = record(where) ? [where.spot_name, where.name, where.place_name, where.venue_name,
+    where.game_zh, where.place_id, where.kind].find((value) => typeof value === 'string' && value.trim()) : where;
+  if (typeof place === 'string' && place.trim()) parts.push('地点：' + (place === 'world' ? '鱼缸岛' : place));
   if (typeof receipt.spent_yuan === 'string' || typeof receipt.spent_yuan === 'number') {
     parts.push('本次花费：' + receipt.spent_yuan + ' 元');
   }
@@ -292,6 +301,17 @@ function shopBookText(data: ObjectData): string | undefined {
 function turnErrorText(error: TownError, api: Town): string {
   const reason = error.reason ? api.redact(error.reason) : '';
   return `未交卷。小镇回复${error.code ? ` ${error.code}` : ` HTTP ${error.status}`}${reason ? `：${reason}` : '。'}`.slice(0, 900);
+}
+
+function isleToolHint(text: string, inAgency: boolean): string {
+  const lines: string[] = [];
+  if (/\bisle\/(?:look|read)\b/u.test(text)) {
+    lines.push(`小镇指南中的查询用 ${LOOK.name}，把 read 内的参数填写到工具${inAgency ? '，并提供当前 turn_id' : ''}。`);
+  }
+  if (inAgency && /\bisle\/act\b/u.test(text)) {
+    lines.push(`如本回合允许该动作，依 hint 把动作填写到答案的 world，由 ${SUBMIT.name} 交卷。`);
+  }
+  return lines.length ? '\n' + lines.join('\n') : '';
 }
 
 export class FishbowlWorld implements World {
@@ -571,7 +591,8 @@ export class FishbowlWorld implements World {
                 : competitionWake
                   ? '小镇标记门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
                   : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n')
-                + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content;
+                + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content
+                + (turn.kind === 'agency' ? isleToolHint(guide + '\n' + content, true) : '');
             run.host.pushDeferred({
               type: TURN_EVENT,
               origin: 'external',
@@ -649,9 +670,7 @@ export class FishbowlWorld implements World {
           if (completed) {
             completed.completedAt = Date.now();
             completed.summary = summarizeRecentTurn(turn, result.answer);
-            const receipt = operationReceipt(response);
-            completed.receipt = awaitsResult(receipt) ? '等待结果'
-              : receipt?.ok === true ? '成功' : receipt?.ok === false ? '未成功' : '结果未确认';
+            completed.receipt = receiptOutcome(operationReceipt(response));
           }
           if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, agencyAnswer, autoWakeMode, autoWakeMinutes);
           if (!result.proposal) {
@@ -884,23 +903,42 @@ export class FishbowlWorld implements World {
   }
 
   private async isleLook(run: Runtime | undefined, args: unknown, signal?: AbortSignal, timeout = 10_000) {
-    if (!run || !record(args) || typeof args.topic !== 'string' || !args.topic.trim() || args.topic.length > 80
-      || (args.spot !== undefined && (typeof args.spot !== 'string' || !args.spot.trim() || args.spot.trim().length > 60))
-      || (args.near !== undefined && (typeof args.near !== 'string' || !args.near.trim() || args.near.trim().length > 60))
-      || (args.good !== undefined && (typeof args.good !== 'string' || !args.good.trim() || args.good.trim().length > 60))
-      || (args.verb !== undefined && (typeof args.verb !== 'string' || args.verb.length > 80))
-      || (args.filter !== undefined && (typeof args.filter !== 'string' || args.filter.length > 80))
-      || (args.page !== undefined && (!Number.isInteger(args.page) || Number(args.page) < 1 || Number(args.page) > 100))) {
-      return { failed: true as const, text: '逛岛查询格式无效，请检查 topic、spot、near、good、filter、verb 或 page。' };
+    const fail = (text: string, code?: string) => ({ failed: true as const,
+      text: code ? `${text}\n代码：${code}` : text });
+    if (!run) return fail('鱼缸岛尚未连接。', 'PLUGIN_OFF_DUTY');
+    if (!record(args)) return fail('逛岛查询格式无效。', 'BAD_ARGS');
+    let filters: ObjectData = {};
+    if (args.more !== undefined) {
+      let extra: unknown;
+      try { if (typeof args.more === 'string' && args.more.length <= 2000) extra = JSON.parse(args.more); }
+      catch { /* Invalid JSON is reported below. */ }
+      if (!record(extra)) return fail('more 需要填写 JSON 对象字串。', 'BAD_ARGS');
+      filters = Object.fromEntries(Object.entries(extra).flatMap<[string, string | number | boolean]>(([key, value]) => {
+        if (['topic', 'turn_id', 'do', 'read', 'more'].includes(key)) return [];
+        if (typeof value === 'string' && value.trim()) return [[key, value.trim().slice(0, 60)]];
+        if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return [[key, value]];
+        return [];
+      }));
     }
-    const topic = args.topic.trim();
-    if (topic === '样子' && args.spot === undefined) {
-      return { failed: true as const, text: '查询「样子」需要 spot，请填小镇给的店号、地号、楼号或地名。' };
+    const topic = args.topic === undefined ? '我的' : args.topic;
+    for (const key of ['spot', 'near', 'good', 'verb', 'filter', 'page']) {
+      if (args[key] !== undefined) filters[key] = args[key];
+    }
+    const { spot, near, good, verb, filter, page } = filters;
+    if (typeof topic !== 'string' || !topic.trim() || topic.length > 80
+      || [spot, near, good].some((value) => value !== undefined
+        && (typeof value !== 'string' || !value.trim() || value.trim().length > 60))
+      || [verb, filter].some((value) => value !== undefined && (typeof value !== 'string' || value.length > 80))
+      || (page !== undefined && (typeof page !== 'number' || !Number.isInteger(page) || page < 1 || page > 100))) {
+      return fail('逛岛查询格式无效，请检查 topic、spot、near、good、filter、verb 或 page。', 'BAD_ARGS');
+    }
+    if (topic.trim() === '样子' && spot === undefined) {
+      return fail('查询「样子」需要 spot，请填小镇给的店号、地号、楼号或地名。', 'BAD_ARGS');
     }
     const now = Date.now();
     const turn = typeof args.turn_id === 'string' ? run.turns.get(args.turn_id) : undefined;
     if (args.turn_id !== undefined && (!turn || turn.kind !== 'agency' || turn.closed || turn.deadline <= now)) {
-      return { failed: true as const, text: '找不到仍可查询的自主回合，请提供当前回合编号。' };
+      return fail('找不到仍可查询的自主回合，请提供当前回合编号。', 'BAD_ARGS');
     }
     if (!turn) {
       run.isleLookCalls = run.isleLookCalls.filter((at) => at > now - 3_600_000);
@@ -908,24 +946,39 @@ export class FishbowlWorld implements World {
       run.isleLookCalls.push(now);
       try { await run.state.update((state) => ({ ...state, isleLookCalls: run.isleLookCalls })); } catch { /* limiter remains active in memory */ }
     }
-    const query = Object.fromEntries(Object.entries(args).filter(([key]) => ['verb', 'filter', 'page'].includes(key))) as ObjectData;
-    query.topic = topic;
-    if (typeof args.spot === 'string') query.spot = args.spot.trim();
-    if (typeof args.near === 'string') query.near = args.near.trim();
-    if (typeof args.good === 'string') query.good = args.good.trim();
+    const query: ObjectData = { ...filters, topic: topic.trim() };
+    if (typeof spot === 'string') query.spot = spot.trim();
+    if (typeof near === 'string') query.near = near.trim();
+    if (typeof good === 'string') query.good = good.trim();
     try {
       const path = turn ? 'isle/read' : 'isle/look';
       const payload = turn ? { turn: turn.id, read: { ...query, do: 'look' } } : { read: query };
       const timeLimit = turn ? Math.min(timeout, 8_000, Math.ceil(turn.deadline - now)) : timeout;
       const result = await run.api.request(path, signal ? AbortSignal.any([run.stop.signal, signal]) : run.stop.signal, payload, timeLimit);
-      if (result.ok === false) return { failed: true as const, text: run.api.redact(String(result.text ?? result.reason ?? result.code ?? '小镇没有完成逛岛查询。')).slice(0, 800) };
+      if (result.ok === false) {
+        return fail(run.api.redact(String(result.text ?? result.reason ?? '小镇没有完成逛岛查询。')).slice(0, 800),
+          typeof result.code === 'string' ? run.api.redact(result.code).slice(0, 120) : undefined);
+      }
+      const text = run.api.redact(typeof result.text === 'string' ? result.text : JSON.stringify(result)).slice(0, 8_000);
       return {
         data: JSON.parse(run.api.redact(JSON.stringify(result))) as ObjectData,
-        text: run.api.redact(typeof result.text === 'string' ? result.text : JSON.stringify(result)).slice(0, 8_000),
+        text: text + isleToolHint(text, Boolean(turn)),
       };
     } catch (error) {
-      const reason = error instanceof TownError ? turnErrorText(error, run.api) : '逛岛查询暂时失败。';
-      return { failed: true as const, text: reason };
+      if (!(error instanceof TownError)) return fail('逛岛查询暂时失败。');
+      const code = run.api.redact(error.code || `HTTP_${error.status}`).slice(0, 120);
+      if (code === 'TOWN_OFF') return fail('小镇目前未对外来的鱼开放。', code);
+      if ([404, 405].includes(error.status) && (code === `HTTP_${error.status}` || code === 'TOWN_OUTSIDE_NOT_FOUND')) {
+        return fail('小镇目前没有开放这个查询接口。', 'PLUGIN_NOT_YET');
+      }
+      const seconds = error.retryAfterSeconds;
+      if (error.status === 503 || error.status === 429) {
+        const wait = seconds === undefined ? '，请稍后再试' : `，请在 ${Math.ceil(seconds)} 秒后再试`;
+        const reason = error.reason ? `\n小镇说明：${run.api.redact(error.reason)}` : '';
+        return fail(`小镇${error.status === 429 ? '限制查询频率' : '暂时忙碌'}${wait}。${reason}`,
+          error.status === 503 && !error.code ? 'TOWN_BUSY' : code);
+      }
+      return fail(error.reason ? run.api.redact(error.reason) : '小镇没有返回查询结果。', code);
     }
   }
 
