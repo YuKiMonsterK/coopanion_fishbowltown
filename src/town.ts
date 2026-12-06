@@ -9,7 +9,7 @@ export function record(value: unknown): value is ObjectData {
 
 export class TownError extends Error {
   constructor(readonly status: number, readonly code: string, readonly retryMs: number, readonly reason?: string) {
-    super('魚缸請求失敗');
+    super('鱼缸请求失败');
   }
 }
 

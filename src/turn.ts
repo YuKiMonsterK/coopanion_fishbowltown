@@ -1,6 +1,8 @@
 import { record, type ObjectData } from './town.ts';
 
-export const KINDS = ['agency', 'game', 'visit', 'activity', 'jingyu'] as const;
+// `build` is still requested by the Town outside-turn contract. Keep accepting
+// it even when the current island version does not issue build turns.
+export const KINDS = ['agency', 'game', 'visit', 'activity', 'build', 'jingyu'] as const;
 export type Turn = {
   id: string;
   kind: typeof KINDS[number];
@@ -43,20 +45,35 @@ function hintedAnswerFields(turn: Turn): Set<string> {
   return fields;
 }
 
+function gameChoiceError(packet: ObjectData, answer: ObjectData): string | undefined {
+  // Only use the current turn's structured choices. Other games can use
+  // different formats, and an island snapshot can belong to another step.
+  if (typeof answer.choice !== 'string' || !Array.isArray(packet.choices) || !packet.choices.length) return;
+  const choices: { id: string; label?: string }[] = [];
+  for (const value of packet.choices) {
+    if (!record(value) || typeof value.id !== 'string' || !value.id.trim()) return;
+    const label = value.text ?? value.label;
+    choices.push({ id: value.id, label: typeof label === 'string' ? label : undefined });
+  }
+  if (choices.some(({ id }) => id === answer.choice)) return;
+  const available = choices.map(({ id, label }) => label ? `${id}（${label}）` : id).join('、');
+  return `未交卷：choice 不在本步的选项 ID 里。请按 hint 使用本步列出的 ID：${available.slice(0, 600)}`;
+}
+
 /**
  * Treat the Town turn as the native contract. The extension only checks that
  * the transport payload is usable JSON; action and field validation belongs to
  * the Town endpoint, whose response is returned to the model.
  */
 export function validateAnswer(turn: Turn, raw: string, autoWakeMinutes?: number | null, suppliedFields?: ObjectData): Decision {
-  if (!raw.trim() || [...raw].length > turn.max) return { error: '答案超長或沒有內容。' };
+  if (!raw.trim() || [...raw].length > turn.max) return { error: '答案超长或没有内容。' };
   if (turn.reply.format === 'text') {
     return { answer: raw, ...(suppliedFields && Object.keys(suppliedFields).length ? { fields: suppliedFields } : {}) };
   }
 
   let value: unknown;
-  try { value = JSON.parse(raw); } catch { return { error: '請提交有效的 JSON。' }; }
-  if (!record(value)) return { error: '需要 JSON 物件。' };
+  try { value = JSON.parse(raw); } catch { return { error: '请提交有效的 JSON。' }; }
+  if (!record(value)) return { error: '需要 JSON 对象。' };
 
   // Agency fields, including native world.do operations and optional actions,
   // are sent exactly as the model chose them. Town validates and executes them.
@@ -81,6 +98,10 @@ export function validateAnswer(turn: Turn, raw: string, autoWakeMinutes?: number
   const answer = { ...value };
   const fields: ObjectData = { ...(suppliedFields ?? {}) };
   const engineFields = hintedAnswerFields(turn);
+  if (turn.kind === 'game' && engineFields.has('choice')) {
+    const error = gameChoiceError(turn.packet, answer);
+    if (error) return { error };
+  }
   for (const key of ['say', 'note', 'want']) {
     if (!Object.prototype.hasOwnProperty.call(answer, key)) continue;
     if ((key === 'say' || key === 'note') && engineFields.has(key)) {
