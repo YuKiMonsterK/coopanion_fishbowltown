@@ -892,8 +892,10 @@ describe('Fishbowl World', () => {
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
     const [event, options] = h.push.mock.calls[0];
     expect(options).toEqual({ trigger });
-    expect(String(await event.render()).includes('门后比赛轮到你')).toBe(competitionWake);
-    expect(await h.invoke('overview', 'status', [])).toMatchObject({ recentTurns: [{ competitionWake }] });
+    const rendered = String(await event.render());
+    expect(rendered.includes('小镇发来门后比赛通知')).toBe(competitionWake);
+    expect(rendered).not.toContain('门后比赛轮到你');
+    expect(await h.invoke('overview', 'status', [])).toMatchObject({ recentTurns: [{ competitionWake, doorChoicePending: false }] });
     expect(h.requests.some(({ url }) => url === BASE + 'agency')).toBe(false);
   });
 
@@ -1119,10 +1121,15 @@ describe('Fishbowl World', () => {
     expect(h.requests.some(({ url }) => url === BASE + 'isle/look')).toBe(false);
   });
 
-  it.each([true, false])('uses a turn-scoped read for a truncated active match (read available: %s)', async (available) => {
+  it.each([
+    { snapshot: '{"run":"Gf605e6ca84","status":"live","players":["白团","深海摸…', available: true },
+    { snapshot: '{"status":"live","run":"Gf605e6ca84","players":["白团","深海摸…', available: true },
+    { snapshot: '第 5 轮 {"run":"Gf605e6ca84","players":["白团","深海摸…', available: true },
+    { snapshot: '{"run":"Gf605e6ca84","status":"live","players":["白团","深海摸…', available: false },
+  ])('uses a turn-scoped read for a truncated active match: $snapshot (read available: $available)', async ({ snapshot, available }) => {
     const value = turn();
     value.packet.messages[1].content = JSON.stringify({ 等你回: [
-      '轮到你：{"run":"Gf605e6ca84","status":"live","players":["白团","深海摸…',
+      '轮到你：' + snapshot,
     ] });
     const h = harness(value);
     const choices = 'Gf605e6ca84：本轮可以选 steady（稳稳游）、dash（猛冲一段）';
@@ -1130,6 +1137,7 @@ describe('Fishbowl World', () => {
     await h.world.start(h.host);
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
     const rendered = String(await h.push.mock.calls[0][0].render());
+    expect(rendered).toContain('门后比赛轮到你');
     expect(rendered).toContain('fishbowltown_look 查 {"turn_id":"ot_synthetic","topic":"玩的"}');
     if (available) expect(rendered).toContain(choices);
     else expect(rendered).not.toContain('小镇对本回合「玩的」的只读回覆');
@@ -1138,6 +1146,18 @@ describe('Fishbowl World', () => {
     expect(JSON.parse(String(reads[0].init?.body))).toEqual({ turn: value.turn_id, read: { topic: '玩的', do: 'look' } });
     expect(h.requests.filter(({ url }) => url === BASE + 'turns/' + value.turn_id)).toHaveLength(0);
     expect(await h.world.tools()[0].handler({ turn_id: value.turn_id, answer: '{"action":"none"}' }, call)).toContain('交卷成功');
+  });
+
+  it('does not promote a cut door match explicitly marked as waiting', async () => {
+    const value = turn();
+    value.packet.messages[1].content = JSON.stringify({ 等你回: [
+      '轮到你：{"run":"Gf605e6ca84","status":"waiting","players":["白团","深海摸…',
+    ] });
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    expect(String(await h.push.mock.calls[0][0].render())).not.toContain('门后比赛轮到你');
+    expect(h.requests.some(({ url }) => url === BASE + 'isle/read')).toBe(false);
   });
 
   it('forwards the door choice to Town even when the incoming description was truncated', async () => {

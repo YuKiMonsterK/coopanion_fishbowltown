@@ -99,6 +99,7 @@ type RecentTurn = {
   deliveredAt?: number;
   wakeSource?: string;
   competitionWake?: boolean;
+  doorChoicePending?: boolean;
   missedCount?: number;
   missedMoves?: string[];
   receipt?: '成功' | '未成功' | '未执行' | '有未完成事项' | '等待结果' | '结果未确认';
@@ -605,7 +606,7 @@ export class FishbowlWorld implements World {
           const deliveryKey = randomUUID();
           const reasons = Array.isArray(turn.packet.reasons) ? turn.packet.reasons : [];
           const doorWake = turn.kind === 'agency' && reasons.includes('door');
-          const doorGame = doorGameRun(turn);
+          const doorGame = doorGameRun(turn, optionsTruncated);
           const competitionWake = doorWake || Boolean(doorGame);
           const urgent = competitionWake || turn.kind === 'game' || turn.kind === 'build';
           const rulesVersion = turn.kind === 'agency' && record(turn.packet.isle) && typeof turn.packet.isle.static === 'string'
@@ -619,7 +620,7 @@ export class FishbowlWorld implements World {
           run.turns.set(turn.id, { ...turn, phoneThrough, doorGame, doorWake });
           run.recentTurns.unshift({
             id: turn.id, kind: turn.kind, receivedAt: Date.now(), deadline: turn.deadline,
-            deliveryKey, status: '待投递', wakeSource, competitionWake,
+            deliveryKey, status: '待投递', wakeSource, competitionWake, doorChoicePending: Boolean(doorGame),
             missedCount: missed?.length,
             missedMoves: missed?.slice(0, 4).flatMap((item) => record(item) && typeof item.move === 'string' && item.move.trim()
               ? [run.api.redact(item.move).slice(0, 120)] : []),
@@ -633,9 +634,11 @@ export class FishbowlWorld implements World {
             const render = (guide = '', choiceRead = '') => signal.aborted || turn.deadline <= Date.now() ? null
               : (turn.kind === 'game'
                 ? '鱼缸岛即时游戏。读本步 hint 和回合内的合法选项；需要 ID 时请照抄，勿猜。按期限立即用 fishbowltown_submit 回答。\n'
-                : competitionWake
+                : doorGame
                   ? '门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
-                  : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n')
+                  : doorWake
+                    ? '小镇发来门后比赛通知。先查看当前回合的 hint 和「等你回」，确认这轮需要做什么。\n'
+                    : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n')
                 + (turn.kind === 'agency' ? `〔扩展当前唤醒设置〕${this.envPromptVars()['fishbowltown.autoWakeInterval']}。固定间隔用于普通自主回合。\n` : '')
                 + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content + choiceRead
                 + (turn.kind === 'agency' ? isleToolHint(guide + '\n' + content, true) : '') + resultGuide;

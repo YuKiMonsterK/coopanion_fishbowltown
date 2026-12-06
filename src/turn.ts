@@ -58,7 +58,7 @@ function islandProgramLength(value: ObjectData): number {
   return longest;
 }
 
-export function doorGameRun(turn: Turn): string | undefined {
+export function doorGameRun(turn: Turn, optionsTruncated: boolean): string | undefined {
   if (turn.kind !== 'agency' || !Array.isArray(turn.packet.messages)) return;
   for (const message of turn.packet.messages) {
     if (!record(message) || message.role !== 'user' || typeof message.content !== 'string') continue;
@@ -72,8 +72,19 @@ export function doorGameRun(turn: Turn): string | undefined {
       if (!Array.isArray(pending)) continue;
       for (const item of pending) {
         if (typeof item !== 'string') continue;
-        const match = /^[轮輪]到你\s*[:：]\s*\{\s*"run"\s*:\s*"(G[\da-f]+)"[^\r\n]*?"status"\s*:\s*"live"/iu.exec(item);
-        if (match) return match[1];
+        const snapshot = /^[轮輪]到你\s*[:：]\s*(?:第\s*\d+\s*[轮輪]\s*)?(\{[^\r\n]*)/u.exec(item)?.[1];
+        if (!snapshot) continue;
+        try {
+          const details: unknown = JSON.parse(snapshot);
+          if (record(details) && details.status === 'live' && typeof details.run === 'string' && /^G[\da-f]+$/iu.test(details.run)) {
+            return details.run;
+          }
+        } catch {
+          // 「等你回」 can stop in the middle of the snapshot, before status.
+          const run = /[{,]\s*"run"\s*:\s*"(G[\da-f]+)"/iu.exec(snapshot)?.[1];
+          const status = /[{,]\s*"status"\s*:\s*"([^"\r\n]+)"/u.exec(snapshot)?.[1];
+          if (run && (status === 'live' || (status === undefined && optionsTruncated))) return run;
+        }
       }
     }
   }
