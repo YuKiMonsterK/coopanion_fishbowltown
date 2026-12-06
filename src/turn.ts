@@ -38,8 +38,8 @@ export function isIslandScheduleTurn(turn: Turn): boolean {
     && (isle.ask.type === 'plan' || isle.ask.type === 'wake');
 }
 
-export function hasDoorGamePrompt(turn: Turn): boolean {
-  if (turn.kind !== 'agency' || !Array.isArray(turn.packet.messages)) return false;
+export function doorGameRun(turn: Turn): string | undefined {
+  if (turn.kind !== 'agency' || !Array.isArray(turn.packet.messages)) return;
   for (const message of turn.packet.messages) {
     if (!record(message) || message.role !== 'user' || typeof message.content !== 'string') continue;
     for (const line of message.content.split(/\r?\n/u)) {
@@ -49,13 +49,14 @@ export function hasDoorGamePrompt(turn: Turn): boolean {
       if (!record(material)) continue;
       const town = record(material['主题镇']) ? material['主题镇'] : material;
       const pending = town['等你回'];
-      if (Array.isArray(pending) && pending.some((item) => typeof item === 'string'
-        && /^[轮輪]到你\s*[:：]\s*\{\s*"run"\s*:\s*"G[\da-f]+"[^\r\n]*?"status"\s*:\s*"live"/iu.test(item))) {
-        return true;
+      if (!Array.isArray(pending)) continue;
+      for (const item of pending) {
+        if (typeof item !== 'string') continue;
+        const match = /^[轮輪]到你\s*[:：]\s*\{\s*"run"\s*:\s*"(G[\da-f]+)"[^\r\n]*?"status"\s*:\s*"live"/iu.exec(item);
+        if (match) return match[1];
       }
     }
   }
-  return false;
 }
 
 function hintedAnswerFields(turn: Turn): Set<string> {

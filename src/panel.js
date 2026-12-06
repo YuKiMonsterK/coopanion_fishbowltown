@@ -617,7 +617,7 @@ function mountPanel(ctx, page) {
             if (page === 'overview') {
               const wakeDisplay = formatWakeDisplay(data);
               idleText.textContent = wakeDisplay.interval;
-              idleNote.textContent = [wakeDisplay.note, data.manualWakeStatus].filter(Boolean).join(' · ');
+              idleNote.textContent = [wakeDisplay.note, data.manualWakeStatus, data.doorWakeStatus].filter(Boolean).join(' · ');
               nextWakeText.textContent = wakeDisplay.countdown;
             }
             wake.disabled = data.status !== '已连接' || data.wakeAfter > 0;

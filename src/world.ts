@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
 import { albumText, gameRecordText, historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
 import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
-import { hasDoorGamePrompt, isIslandScheduleTurn, parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
+import { doorGameRun, isIslandScheduleTurn, parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
 
 const ID = 'fishbowltown';
@@ -14,6 +14,9 @@ const ISLE_PANEL = 'isle';
 const PROPOSAL_TTL = 600_000;
 const MAX_RECENT_TURNS = 10;
 const DASHBOARD_REFRESH = 60_000;
+const DOOR_WAKE_GRACE = 10_000;
+const AGENCY_MIN_GAP = 60_000;
+const AGENCY_RETRY_MARGIN = 2_000;
 const PORTRAIT_REFRESH = 10 * 60_000;
 const PERSONAL_REFRESH = 5 * 60_000;
 const MAX_SPRITE_IMAGE_BYTES = 128 * 1024;
@@ -71,7 +74,7 @@ export const RECORDS: Omit<ToolDef, 'handler'> = {
   },
 };
 
-type PendingTurn = Turn & { submitting?: boolean; closed?: boolean; phoneThrough?: number };
+type PendingTurn = Turn & { submitting?: boolean; closed?: boolean; phoneThrough?: number; doorGame?: string; doorWake?: boolean };
 type ObjectData = Record<string, unknown>;
 type PendingProposal = {
   id: string;
@@ -111,6 +114,8 @@ type Runtime = {
   phoneWakeAttemptAt: number;
   manualWakeStatus?: string;
   manualWakeRetry?: Promise<void>;
+  doorWake?: { game: string; timer: ReturnType<typeof setTimeout> };
+  doorWakeStatus?: string;
   phoneWakeStatus?: string;
   lastAgencyAt?: number;
   nextWakeAt?: number;
@@ -419,6 +424,7 @@ export class FishbowlWorld implements World {
     this.host = undefined;
     this.status = '已停止';
     if (!run) return;
+    this.cancelDoorWake(run);
     run.stop.abort();
     await Promise.allSettled([...run.jobs, run.manualWakeRetry]);
   }
@@ -488,6 +494,7 @@ export class FishbowlWorld implements World {
           pendingPhoneEvents: run?.state.current.pendingPhoneEvents ?? 0,
           phoneWakeStatus: run?.phoneWakeStatus,
           manualWakeStatus: run?.manualWakeStatus,
+          doorWakeStatus: run?.doorWakeStatus,
           proposals: [...(run?.proposals.values() ?? [])].filter((item) => item.expiresAt > Date.now()),
           wakeAfter: Math.max(0, (run?.wakeAt ?? 0) - Date.now()),
           lastAgencyAt: run?.lastAgencyAt,
@@ -568,7 +575,8 @@ export class FishbowlWorld implements World {
           const deliveryKey = randomUUID();
           const reasons = Array.isArray(turn.packet.reasons) ? turn.packet.reasons : [];
           const doorWake = turn.kind === 'agency' && reasons.includes('door');
-          const competitionWake = doorWake || hasDoorGamePrompt(turn);
+          const doorGame = doorGameRun(turn);
+          const competitionWake = doorWake || Boolean(doorGame);
           const urgent = competitionWake || turn.kind === 'game' || turn.kind === 'build';
           const rulesVersion = turn.kind === 'agency' && record(turn.packet.isle) && typeof turn.packet.isle.static === 'string'
             && /^[a-f0-9]{6,64}$/iu.test(turn.packet.isle.static) ? turn.packet.isle.static : undefined;
@@ -578,7 +586,7 @@ export class FishbowlWorld implements World {
             doorWake && '小镇比赛唤醒', reasons.includes('pulled') && '唤醒请求', reasons.includes('wake') && '自动排程',
           ].filter(Boolean).join('／') || undefined : undefined;
           const missed = Array.isArray(turn.packet.missed) ? turn.packet.missed : undefined;
-          run.turns.set(turn.id, { ...turn, phoneThrough });
+          run.turns.set(turn.id, { ...turn, phoneThrough, doorGame, doorWake });
           run.recentTurns.unshift({
             id: turn.id, kind: turn.kind, receivedAt: Date.now(), deadline: turn.deadline,
             deliveryKey, status: '待投递', wakeSource, competitionWake,
@@ -607,6 +615,9 @@ export class FishbowlWorld implements World {
                 return rules.then(render);
               },
               }, { trigger: urgent ? 'preempt' : 'flush' });
+            if (run.doorWake && (doorGame === run.doorWake.game || (doorWake && !doorGame))) {
+              this.cancelDoorWake(run, '已收到门后比赛回合。');
+            }
           } catch {
             run.turns.delete(turn.id);
             this.setRecentTurnStatus(run, turn.id, '已丢弃');
@@ -671,11 +682,13 @@ export class FishbowlWorld implements World {
           turn.closed = true;
           this.setRecentTurnStatus(run, turn.id, '已提交');
           const completed = run.recentTurns.find((item) => item.id === turn.id);
+          const operation = operationReceipt(response);
           if (completed) {
             completed.completedAt = Date.now();
             completed.summary = summarizeRecentTurn(turn, result.answer);
-            completed.receipt = receiptOutcome(operationReceipt(response));
+            completed.receipt = receiptOutcome(operation);
           }
+          if (doorStep) this.scheduleDoorWake(run, doorStep, operation);
           if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, agencyAnswer, autoWakeMode, autoWakeMinutes);
           if (!result.proposal) {
             const receipt = summarizeReceipt(response, run.api);
@@ -683,7 +696,7 @@ export class FishbowlWorld implements World {
               ? '交卷成功：鱼缸已收到这句发言。'
               : '交卷成功：鱼缸已收到这份回合答案。';
             const outcome = receipt ?? '本次回应没有附操作回执，因此不能据此判定岛上动作或游戏结果。';
-            const actionFailed = operationReceipt(response)?.ok === false;
+            const actionFailed = operation?.ok === false;
             const gameFailure = actionFailed && doorStep
               ? '本回合已交卷，不能重交。回执里的选项不要沿用到下一轮。'
               : actionFailed && turn.kind === 'game'
@@ -792,9 +805,48 @@ export class FishbowlWorld implements World {
     }
   }
 
+  private cancelDoorWake(run: Runtime, status?: string): void {
+    if (!run.doorWake) return;
+    clearTimeout(run.doorWake.timer);
+    run.doorWake = undefined;
+    run.doorWakeStatus = status;
+  }
+
+  private scheduleDoorWake(run: Runtime, step: ObjectData, receipt: ObjectData | undefined): void {
+    if (run.stop.signal.aborted || typeof step.run !== 'string' || typeof step.choice !== 'string'
+      || !step.choice.trim() || receipt?.ok !== true || typeof receipt.reason !== 'string') return;
+    const next = /\b(G[\da-f]+)\s*[:：]\s*第\s*(\d+)\s*[轮輪]等你[选選]\s*[:：]/iu.exec(receipt.reason);
+    if (!next || next[1] !== step.run || run.manualWakeRetry) return;
+    const game = next[1];
+    const round = next[2];
+    if ([...run.turns.values()].some((turn) => !turn.closed && turn.deadline > Date.now()
+      && (turn.doorGame === game || (turn.doorWake && !turn.doorGame)))) return;
+    if (run.doorWake?.game === game) return;
+    this.cancelDoorWake(run);
+    const wait = Math.max(DOOR_WAKE_GRACE, run.phoneWakeAttemptAt + AGENCY_MIN_GAP + AGENCY_RETRY_MARGIN - Date.now());
+    run.doorWakeStatus = `第 ${round} 轮等你选。若 ${Math.ceil(wait / 1000)} 秒内没有新回合，会请小镇再叫一次。`;
+    const pending = { game, timer: setTimeout(async () => {
+      if (run.stop.signal.aborted) return;
+      run.phoneWakeAttemptAt = Date.now();
+      try {
+        const result = await run.api.request('agency', run.stop.signal, {}, 10_000);
+        if (run.doorWake !== pending) return;
+        run.doorWakeStatus = result.ok === false ? '小镇未接受比赛补请。' : '已请小镇补发比赛回合。';
+      } catch (error) {
+        if (run.doorWake !== pending) return;
+        run.doorWakeStatus = error instanceof TownError && (error.status === 429 || error.code === 'TOWN_RATE_LIMITED')
+          ? '小镇限制唤醒频率，未接受比赛补请。' : '比赛补请未获确认。';
+      } finally {
+        if (run.doorWake === pending) run.doorWake = undefined;
+      }
+    }, wait) };
+    run.doorWake = pending;
+  }
+
   private async wake(run: Runtime) {
     if (run.manualWakeRetry) return { message: run.manualWakeStatus };
     if (run.wakeAt > Date.now()) return { message: '请等待手动唤醒冷却结束。' };
+    this.cancelDoorWake(run, '改由主人手动请求唤醒。');
     const cooldown = Math.max(5, Math.min(60, Math.round(run.state.current.settings.manualWakeMinutes ?? 5))) * 60_000;
     run.wakeAt = Date.now() + cooldown;
     run.phoneWakeAttemptAt = Date.now();
@@ -810,7 +862,7 @@ export class FishbowlWorld implements World {
       if (!run.stop.signal.aborted && error instanceof TownError && (error.status === 429 || error.code === 'TOWN_RATE_LIMITED')) {
         const wait = error.retryAfterSeconds;
         if (wait !== undefined) {
-          const delay = Math.ceil(wait * 1000) + 2_000;
+          const delay = Math.ceil(wait * 1000) + AGENCY_RETRY_MARGIN;
           if (delay <= 2_147_483_647) run.wakeAt = Math.max(run.wakeAt, Date.now() + delay);
           if (canRetry && delay <= 2_147_483_647) {
             run.manualWakeStatus = `小镇限流，要求等 ${Math.ceil(wait)} 秒。扩展会自动再请一次。`;
@@ -836,13 +888,13 @@ export class FishbowlWorld implements World {
     const state = run.state.current;
     const count = state.pendingPhoneEvents ?? 0;
     const mode = state.settings.phoneNotifyMode ?? 'digest';
-    if (!count || mode === 'manual' || run.manualWakeRetry) return;
+    if (!count || mode === 'manual' || run.manualWakeRetry || run.doorWake) return;
     const now = Date.now();
     if ([...run.turns.values()].some((turn) => turn.kind === 'agency' && !turn.closed
       && turn.deadline > now && turn.phoneThrough === state.phoneEventSequence)) return;
     const since = state.phonePendingSince ?? now;
     if (mode === 'digest' && now - since < (state.settings.phoneDigestMinutes ?? 5) * 60_000) return;
-    if (now - run.phoneWakeAttemptAt < 60_000) return;
+    if (now - run.phoneWakeAttemptAt < AGENCY_MIN_GAP) return;
     run.phoneWakeAttemptAt = now;
     try {
       const response = await run.api.request('agency', run.stop.signal, {}, 10_000);
