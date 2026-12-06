@@ -54,6 +54,8 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
       kind: { type: 'string', minLength: 1, maxLength: 60, description: '查店或铺位时按小镇提供的类别筛选；查「玩的」时可填游戏名。' },
       sells: { type: 'string', minLength: 1, maxLength: 60, description: '查「店」时填货号，看附近哪家在卖。' },
       panel: { type: 'string', minLength: 1, maxLength: 60, description: '查「统计」或「我的店」时选择分项，例如「需求」或「等级」。' },
+      max_coin: { type: 'number', minimum: 0, description: '查「地」或「楼」时的鲸币预算上限。' },
+      min_m2: { type: 'number', minimum: 0, description: '查「地」时要求的最小面积（平方米）。' },
       verb: { type: 'string', maxLength: 80, description: '查「怎么做」时填动作或指南的步骤名，例如「开店 装修」「开店全文」「shop」。' },
       filter: { type: 'string', maxLength: 80 },
       page: { type: 'integer', minimum: 1, maximum: 100 },
@@ -241,7 +243,7 @@ function receiptOutcome(receipt: ObjectData | undefined): NonNullable<RecentTurn
   return '成功';
 }
 
-function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
+function summarizeReceipt(response: ObjectData, api: Town, includeAccount = false): string | undefined {
   const receipt = operationReceipt(response);
   if (!receipt) return;
   const parts: string[] = [];
@@ -269,21 +271,29 @@ function summarizeReceipt(response: ObjectData, api: Town): string | undefined {
     const reason = typeof receipt.want.reason === 'string' ? `：${receipt.want.reason}` : '';
     parts.push(`她的想法${state}${reason}`);
   }
-  return api.redact(parts.join('；')).slice(0, 800);
+  const summary = api.redact(parts.join('；')).slice(0, 800);
+  if (!includeAccount) return summary;
+  const who = typeof receipt.who === 'string' && receipt.who.trim() ? '办事的鱼：' + receipt.who.trim().slice(0, 60) : undefined;
+  const account = api.redact([who, receiptBalanceLine(receipt)].filter(Boolean).join('；')).slice(0, 200);
+  return [summary, account].filter(Boolean).join('；');
 }
 
-function recentReceiptLine(receipt: ObjectData, api: Town): string {
+function receiptBalanceLine(receipt: ObjectData): string | undefined {
   const balance = receipt.piggy_yuan ?? receipt.balance_yuan;
   const amount = (typeof balance === 'number' || typeof balance === 'string')
     && String(balance).trim() && Number.isFinite(Number(balance)) ? balance : undefined;
+  if (amount === undefined) return receipt.piggy_known === false ? '余额未知' : undefined;
+  return `余额：${amount} 元${receipt.piggy_stale === true || receipt.piggy_known === false ? '（上次读取）' : ''}`;
+}
+
+function recentReceiptLine(receipt: ObjectData, api: Town): string {
   const details = summarizeReceipt({ receipt }, api);
   return [
     historyTimestamp(receipt.ts),
     typeof receipt.who === 'string' ? receipt.who : undefined,
     typeof receipt.action === 'string' ? receipt.action : undefined,
     details || '小镇未提供操作结果',
-    amount === undefined ? (receipt.piggy_known === false ? '余额未知' : undefined)
-      : `余额：${amount} 元${receipt.piggy_stale === true || receipt.piggy_known === false ? '（上次读取）' : ''}`,
+    receiptBalanceLine(receipt),
   ].filter(Boolean).join(' · ').slice(0, 420);
 }
 
@@ -526,6 +536,8 @@ export class FishbowlWorld implements World {
         if (method === 'saveTownCode') return this.saveTownCode(args[0]);
         if (!run) return { message: '鱼缸岛尚未连接。' };
         if (method === 'overview') return this.overview(run);
+        if (panel === ISLE_PANEL && method === 'shopProgress') return this.isleLook(run, { topic: '怎么做', verb: '开店' });
+        if (panel === ISLE_PANEL && method === 'shopBook') return this.readRecords({ kind: 'shop', spot: args[0] });
         if (method === 'portraitImage') return this.portraitImage(run);
         if (method === 'saveSettings') return this.saveSettings(run, args[0]);
         if (method === 'wake') return this.wake(run);
@@ -717,7 +729,7 @@ export class FishbowlWorld implements World {
           if (record(world)) this.scheduleDoorWake(run, world, operation);
           if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, agencyAnswer, autoWakeMode, autoWakeMinutes);
           if (!result.proposal) {
-            const receipt = summarizeReceipt(response, run.api);
+            const receipt = summarizeReceipt(response, run.api, turn.kind === 'agency');
             const lead = turn.kind === 'activity' || turn.kind === 'visit'
               ? '交卷成功：鱼缸已收到这句发言。'
               : '交卷成功：鱼缸已收到这份回合答案。';
@@ -725,11 +737,16 @@ export class FishbowlWorld implements World {
               ? '小镇已收卷，操作回执待送达。请核对后续小镇回报或最近回执。'
               : '本次回应没有附操作回执，因此不能据此判定岛上动作或游戏结果。');
             const actionFailed = operation?.ok === false;
+            const shopRentHint = actionFailed && record(world) && world.do === 'open'
+              && typeof world.unit === 'string' && /^B-\d+-\d+F[a-z]?$/iu.test(world.unit)
+              && typeof operation.reason === 'string' && /不是你租的/u.test(operation.reason)
+              ? '本回合已经交卷。先核对小镇列出的 L- 地号与真正的出租单元：按天租的楼层编号 B-…-…F 可用来租铺，开张时按地块资料填写 lot；如果使用整栋出租单元，则填小镇给的 unit。等新的自主回合再开张。'
+              : '';
             const gameFailure = actionFailed && doorStep
               ? '本回合已交卷，不能重交。回执里的选项不要沿用到下一轮。'
               : actionFailed && turn.kind === 'game'
                 ? '这一步已交卷。请等新的回合，并查看小镇是否记录了自动代打。' : '';
-            return [lead, outcome, gameFailure, result.notice].filter(Boolean).join(' ');
+            return [lead, outcome, shopRentHint, gameFailure, result.notice].filter(Boolean).join(' ');
           }
           const proposal = result.proposal;
           run.proposals.set(turn.id, { id: randomUUID(), proposal, expiresAt: Date.now() + PROPOSAL_TTL });
@@ -1029,7 +1046,8 @@ export class FishbowlWorld implements World {
     }
     const topic = args.topic === undefined ? '我的' : args.topic;
     const textFilters = ['spot', 'near', 'good', 'kind', 'sells', 'panel'];
-    for (const key of [...textFilters, 'verb', 'filter', 'page']) {
+    const numberFilters = ['max_coin', 'min_m2'];
+    for (const key of [...textFilters, ...numberFilters, 'verb', 'filter', 'page']) {
       if (args[key] !== undefined) filters[key] = args[key];
     }
     const { spot, verb, filter, page } = filters;
@@ -1037,6 +1055,10 @@ export class FishbowlWorld implements World {
       || textFilters.some((key) => {
         const value = filters[key];
         return value !== undefined && (typeof value !== 'string' || !value.trim() || value.trim().length > 60);
+      })
+      || numberFilters.some((key) => {
+        const value = filters[key];
+        return value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0);
       })
       || [verb, filter].some((value) => value !== undefined && (typeof value !== 'string' || value.length > 80))
       || (page !== undefined && (typeof page !== 'number' || !Number.isInteger(page) || page < 1 || page > 100))) {

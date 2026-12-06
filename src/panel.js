@@ -275,7 +275,28 @@ function mountPanel(ctx, page) {
         isleInfo.append(isleStatus, isleUpdated, personalGrid);
         isleContent.append(islePortrait, isleInfo);
         isleCard.append(isleContent);
-        isleGrid.append(isleCard);
+        const shopCard = card('开店与店账');
+        shopCard.classList.add('fb-wide');
+        const shopProgress = document.createElement('button');
+        shopProgress.type = 'button';
+        shopProgress.textContent = '查开店进度';
+        const shopSpot = document.createElement('input');
+        shopSpot.type = 'text';
+        shopSpot.maxLength = 80;
+        const shopLabel = document.createElement('label');
+        shopLabel.textContent = '店号（可留空）';
+        shopLabel.append(shopSpot);
+        const shopBook = document.createElement('button');
+        shopBook.type = 'button';
+        shopBook.textContent = '查店账';
+        const shopControls = document.createElement('div');
+        shopControls.className = 'fb-settings-fields';
+        shopControls.append(shopProgress, shopLabel, shopBook);
+        const shopResult = document.createElement('pre');
+        shopResult.setAttribute('aria-live', 'polite');
+        shopResult.hidden = true;
+        shopCard.append(shopControls, shopResult);
+        isleGrid.append(isleCard, shopCard);
         islePage.append(isleGrid);
 
         const settingsPage = document.createElement('section');
@@ -461,6 +482,25 @@ function mountPanel(ctx, page) {
             await renderLocal();
           }
         }
+
+        async function readShop(method, args = []) {
+          shopProgress.disabled = shopBook.disabled = true;
+          shopResult.hidden = false;
+          shopResult.textContent = '正在查询小镇…';
+          try {
+            const result = await ctx.invoke(method, args);
+            if (!ctx.signal.aborted) shopResult.textContent = result?.text ?? result?.message ?? '小镇未返回资料。';
+          } catch {
+            if (!ctx.signal.aborted) shopResult.textContent = '暂时无法查询，请稍后再试。';
+          } finally {
+            if (!ctx.signal.aborted) shopProgress.disabled = shopBook.disabled = false;
+          }
+        }
+        shopProgress.addEventListener('click', () => { void readShop('shopProgress'); }, { signal: ctx.signal });
+        shopBook.addEventListener('click', () => {
+          const spot = shopSpot.value.trim();
+          void readShop('shopBook', spot ? [spot] : []);
+        }, { signal: ctx.signal });
 
         function renderPending(data) {
           pendingList.replaceChildren();

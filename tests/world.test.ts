@@ -131,7 +131,10 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
         { kind: 'outcome', outcome: { text: '见面结束' } }],
     });
     if (route === 'isle/look') {
-      const request = JSON.parse(String(init?.body ?? '{}')) as { read?: { topic?: string; spot?: string } };
+      const request = JSON.parse(String(init?.body ?? '{}')) as { read?: { topic?: string; spot?: string; verb?: string } };
+      if (request.read?.topic === '怎么做' && request.read.verb === '开店') {
+        return body({ ok: true, text: '你现在到第 1 步：下一步先拿一栋楼。' });
+      }
       if (request.read?.topic === '怎么做') return body({ text: '查看用 isle/look：请填地点。' });
       if (request.read?.topic === '铺位') return body({
         ok: true, page: 1, next: 2, items: ['U-0001 整栋开店'], text: 'U-0001 整栋开店',
@@ -593,13 +596,45 @@ describe('Fishbowl World', () => {
     expect(shops).toMatchObject({ text: expect.stringMatching(/整栋开店[\s\S]*page:2/) });
     await look({ topic: '店', sells: ' flour ', near: '广场' }, call);
     await look({ topic: '统计', panel: ' 需求 ', turn_id: 'ot_synthetic' }, call);
+    await look({ topic: '地', max_coin: 120, min_m2: 30 }, call);
     expect(h.requests.filter(({ url }) => url === BASE + 'isle/look' || url === BASE + 'isle/read')
       .map(({ init }) => JSON.parse(String(init?.body)))).toEqual([
       { read: { topic: '铺位', kind: '饮品', near: '广场' } },
       { read: { topic: '店', sells: 'flour', near: '广场' } },
       { turn: 'ot_synthetic', read: { do: 'look', topic: '统计', panel: '需求' } },
+      { read: { topic: '地', max_coin: 120, min_m2: 30 } },
     ]);
     expect(h.requests.some(({ url }) => url.endsWith('/turns/ot_synthetic'))).toBe(false);
+  });
+
+  it('exposes the official shop guide and book through the island panel without waking a turn', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    expect(await h.invoke('isle', 'shopProgress', [])).toMatchObject({
+      text: expect.stringContaining('你现在到第 1 步'),
+    });
+    expect(await h.invoke('isle', 'shopBook', [])).toMatchObject({
+      text: expect.stringContaining('她的店 · s_shop'),
+    });
+    expect(h.requests.some(({ url, init }) => url === BASE + 'isle/shop/book' && init?.method === 'GET')).toBe(true);
+    expect(h.requests.some(({ url }) => url === BASE + 'agency' || url.endsWith('/turns/ot_synthetic'))).toBe(false);
+  });
+
+  it('explains a floor ID refusal after a shop turn closes and reports who and the stale balance', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    h.setSubmitResponse(body({ ok: true, receipt: {
+      ok: false, code: 'WORLD_REFUSED', reason: '这栋楼不是你租的', who: '测试鱼', piggy_yuan: '1.23', piggy_stale: true,
+    } }));
+    const submit = h.world.tools()[0].handler;
+    const result = await submit({ turn_id: 'ot_synthetic', answer: '{"action":"none","world":{"do":"open","unit":"B-0213-3F"}}' }, call);
+    expect(result).toContain('按地块资料填写 lot');
+    expect(result).toContain('办事的鱼：测试鱼');
+    expect(result).toContain('余额：1.23 元（上次读取）');
+    expect(await submit({ turn_id: 'ot_synthetic', answer: '{"action":"none","world":{"do":"open","lot":"L-1771"}}' }, call))
+      .toMatchObject({ failed: true });
+    expect(h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'))).toHaveLength(1);
   });
 
   it('uses the official turn-bound read endpoint without posting an answer', async () => {
