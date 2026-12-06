@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import packageInfo from '../package.json' with { type: 'json' };
 
 export const BASE = 'https://api.fishbowltown.com/town/api/outside/';
 export type ObjectData = Record<string, unknown>;
@@ -27,7 +28,10 @@ export class Town {
     try {
       response = await this.transport(url, {
         method: body === undefined ? 'GET' : 'POST',
-        headers: { Authorization: 'Bearer ' + this.code, Accept: 'application/json', 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: 'Bearer ' + this.code, Accept: 'application/json', 'Content-Type': 'application/json',
+          'User-Agent': packageInfo.name + '/' + packageInfo.version,
+        },
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
         redirect: 'error',
         body: body === undefined ? undefined : JSON.stringify(body),

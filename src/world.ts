@@ -21,7 +21,7 @@ const ENV_PROMPT = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 export const TURN_EVENT = ID + '.turn';
 export const SUBMIT: Omit<ToolDef, 'handler'> = {
   name: ID + '_submit',
-  description: '将模型对当前鱼缸回合的答案转交给小镇。门后比赛资料截断时，禁止用本回合没有依据的选项试交。未交卷可按提示在截止前修正；交卷成功后请勿再次提交。',
+  description: '将模型对当前鱼缸回合的答案交给小镇验证。未交卷可按提示在截止前修正；交卷成功后请勿再次提交。',
   tags: ['act'],
   interruptible: true,
   barrierAfter: true,
@@ -36,12 +36,13 @@ export const SUBMIT: Omit<ToolDef, 'handler'> = {
   },
 };
 export const LOOK: Omit<ToolDef, 'handler'> = {
-  name: ID + '_look', description: '只读查询岛上信息。查「样子」用 topic:"样子" 并填 spot（店号、地号、楼号或地名），「我的店」也可用 spot 选店。',
+  name: ID + '_look', description: '只读查询岛上信息。当前自主回合可用 turn_id 在交卷前查询；不填就走独立逛岛查询。查「样子」要填 spot（店号、地号、楼号或地名）。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
       topic: { type: 'string', minLength: 1, maxLength: 80 },
+      turn_id: { type: 'string', description: '当前仍能回答的自主回合编号；填写时走小镇的 isle/read，不会消耗交卷机会。' },
       spot: { type: 'string', minLength: 1, maxLength: 60, description: '店号、地号、楼号或地名。查询「样子」时必须填写；「我的店」也可用。' },
       verb: { type: 'string', maxLength: 80 },
       filter: { type: 'string', maxLength: 80 },
@@ -67,7 +68,7 @@ export const RECORDS: Omit<ToolDef, 'handler'> = {
   },
 };
 
-type PendingTurn = Turn & { submitting?: boolean; closed?: boolean; phoneThrough?: number; truncatedCompetition?: boolean };
+type PendingTurn = Turn & { submitting?: boolean; closed?: boolean; phoneThrough?: number };
 type ObjectData = Record<string, unknown>;
 type PendingProposal = {
   id: string;
@@ -533,8 +534,7 @@ export class FishbowlWorld implements World {
           const content = run.api.redact(JSON.stringify({
             turn_id: turn.id, kind: turn.kind, deadline: turn.deadline / 1000, packet: turn.packet,
           }));
-          const truncatedCompetition = this.hasTruncatedPlayerList(turn);
-          const choiceGuide = truncatedCompetition
+          const choiceGuide = this.hasTruncatedPlayerList(turn)
             ? '「等你回」的参赛名单可能不完整。请查看本回合 hint 和其他选项；若仍缺 ID，只使用本回合允许的默认答法，否则跳过。不要空交来问选项。\n'
             : '';
           const deliveryKey = randomUUID();
@@ -542,7 +542,7 @@ export class FishbowlWorld implements World {
           const competitionWake = turn.kind === 'agency' && reasons.includes('door');
           const wakeSource = turn.kind !== 'agency' ? undefined
             : reasons.includes('pulled') ? '唤醒请求' : reasons.includes('wake') ? '自动排程' : undefined;
-          run.turns.set(turn.id, { ...turn, phoneThrough, truncatedCompetition });
+          run.turns.set(turn.id, { ...turn, phoneThrough });
           run.recentTurns.unshift({
             id: turn.id, kind: turn.kind, receivedAt: Date.now(), deadline: turn.deadline,
             deliveryKey, status: '待投递', wakeSource, competitionWake,
@@ -600,16 +600,6 @@ export class FishbowlWorld implements World {
       ? JSON.parse(result.answer) : undefined;
     const world = agencyAnswer?.world;
     const doorStep = record(world) && world.do === 'door_step' ? world : undefined;
-    if (doorStep && turn.truncatedCompetition) {
-      const choice = typeof doorStep.choice === 'string' ? doorStep.choice : '';
-      const literal = choice.replace(/[.*+?^{}$()|[\]\\]/gu, '\\$&');
-      const { messages, isle, choices, isle_choices } = turn.packet;
-      const material = JSON.stringify([turn.reply.hint, messages, isle, choices, isle_choices]);
-      const appearsInPacket = Boolean(choice.trim()) && new RegExp('(?:^|[^\\w-])' + literal + '(?![\\w-])', 'u').test(material);
-      if (!appearsInPacket) {
-        return { failed: true as const, text: '未交卷：本回合的门后比赛资料不完整，找不到这个选项的依据。小镇还没收到这份答案；请只用本回合明确给出的选项或 hint 允许的默认答法。' };
-      }
-    }
     turn.submitting = true;
     this.setRecentTurnStatus(run, turn.id, '处理中');
     const signal = caller ? AbortSignal.any([run.stop.signal, caller]) : run.stop.signal;
@@ -824,15 +814,24 @@ export class FishbowlWorld implements World {
       return { failed: true as const, text: '查询「样子」需要 spot，请填小镇给的店号、地号、楼号或地名。' };
     }
     const now = Date.now();
-    run.isleLookCalls = run.isleLookCalls.filter((at) => at > now - 3_600_000);
-    if (run.isleLookCalls.length >= 30) return { failed: true as const, text: '逛岛查询已达每小时 30 次上限，稍后再试。' };
-    run.isleLookCalls.push(now);
-    try { await run.state.update((state) => ({ ...state, isleLookCalls: run.isleLookCalls })); } catch { /* limiter remains active in memory */ }
+    const turn = typeof args.turn_id === 'string' ? run.turns.get(args.turn_id) : undefined;
+    if (args.turn_id !== undefined && (!turn || turn.kind !== 'agency' || turn.closed || turn.deadline <= now)) {
+      return { failed: true as const, text: '找不到仍可查询的自主回合，请提供当前回合编号。' };
+    }
+    if (!turn) {
+      run.isleLookCalls = run.isleLookCalls.filter((at) => at > now - 3_600_000);
+      if (run.isleLookCalls.length >= 30) return { failed: true as const, text: '逛岛查询已达每小时 30 次上限，稍后再试。' };
+      run.isleLookCalls.push(now);
+      try { await run.state.update((state) => ({ ...state, isleLookCalls: run.isleLookCalls })); } catch { /* limiter remains active in memory */ }
+    }
     const query = Object.fromEntries(Object.entries(args).filter(([key]) => ['verb', 'filter', 'page'].includes(key))) as ObjectData;
     query.topic = topic;
     if (typeof args.spot === 'string') query.spot = args.spot.trim();
     try {
-      const result = await run.api.request('isle/look', signal ? AbortSignal.any([run.stop.signal, signal]) : run.stop.signal, { read: query }, timeout);
+      const path = turn ? 'isle/read' : 'isle/look';
+      const payload = turn ? { turn: turn.id, read: { ...query, do: 'look' } } : { read: query };
+      const timeLimit = turn ? Math.min(timeout, 8_000, Math.ceil(turn.deadline - now)) : timeout;
+      const result = await run.api.request(path, signal ? AbortSignal.any([run.stop.signal, signal]) : run.stop.signal, payload, timeLimit);
       if (result.ok === false) return { failed: true as const, text: run.api.redact(String(result.text ?? result.reason ?? result.code ?? '小镇没有完成逛岛查询。')).slice(0, 800) };
       return {
         data: JSON.parse(run.api.redact(JSON.stringify(result))) as ObjectData,

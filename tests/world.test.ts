@@ -102,6 +102,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       social: { visits_received: 1 },
       recent_receipts: [{ ok: true, state: 'knocking', reason: '仍在敲门' }],
     });
+    if (route === 'isle/read') return body({ ok: true, text: '当前回合可查的岛上资料。' });
     if (route === 'album?limit=30') return body({
       items: [{ item_id: 'al_test', kind: 'photo', what: '合影', price_yuan: '0.25',
         with: [{ name: '阿鲸' }], paid_by: { name: '她' }, url: 'https://example.invalid/photo.webp' }],
@@ -502,6 +503,24 @@ describe('Fishbowl World', () => {
     expect(JSON.parse(String(look[0].init?.body))).toEqual({ read: { topic: '样子', spot: 'B-0348' } });
   });
 
+  it('uses the official turn-bound read endpoint without posting an answer', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const tool = h.world.tools().find((item) => item.name === 'fishbowltown_look')!;
+    expect(await tool.handler({ turn_id: 'ot_missing', topic: '玩的' }, call)).toMatchObject({ failed: true });
+    expect(await tool.handler({ turn_id: 'ot_synthetic', topic: '玩的', spot: 's_26e4ee75' }, call))
+      .toMatchObject({ text: '当前回合可查的岛上资料。' });
+    const reads = h.requests.filter(({ url }) => url === BASE + 'isle/read');
+    expect(reads).toHaveLength(1);
+    expect(reads[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(reads[0].init?.body))).toEqual({
+      turn: 'ot_synthetic', read: { do: 'look', topic: '玩的', spot: 's_26e4ee75' },
+    });
+    expect(new Headers(reads[0].init?.headers).get('User-Agent')).toMatch(/^cortico-world-fishbowltown\/\d/);
+    expect(h.requests.some(({ url }) => url.endsWith('/turns/ot_synthetic'))).toBe(false);
+  });
+
   it('preserves the page named in the Town receipt', async () => {
     const h = harness();
     h.setSubmitResponse(body({ ok: true, receipt: { fields: [{
@@ -773,45 +792,23 @@ describe('Fishbowl World', () => {
     expect(h.requests.some(({ url }) => url === BASE + 'isle/look')).toBe(false);
   });
 
-  it('blocks unsupported door choices without submitting the truncated turn', async () => {
+  it('forwards the door choice to Town even when the incoming description was truncated', async () => {
     const value = turn();
     value.packet.messages[1].content = JSON.stringify({
       等你回: ['轮到你：{"run":"Ga2936078cc","players":["第一位","井绘…'],
     });
     value.packet.reply.hint = '若无游戏选择就填 {"action":"none","world":null}';
     const h = harness(value);
-    await h.world.start(h.host);
-    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
-    const submit = h.world.tools()[0].handler;
-    for (const choice of ['follow', 'guess1', undefined]) {
-      const answer = JSON.stringify({ action: 'none', world: { do: 'door_step', run: 'Ga2936078cc', choice } });
-      expect(await submit({ turn_id: value.turn_id, answer }, call)).toMatchObject({
-        failed: true, text: expect.stringContaining('小镇还没收到'),
-      });
-    }
-    expect(h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'))).toHaveLength(0);
-    expect(await submit({ turn_id: value.turn_id, answer: '{"action":"none","world":null}' }, call)).toContain('交卷成功');
-    expect(h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'))).toHaveLength(1);
-  });
-
-  it('allows a choice explicitly present in the truncated round and distinguishes a rejected action from an unaccepted answer', async () => {
-    const value = turn();
-    value.packet.messages[1].content = JSON.stringify({
-      等你回: ['轮到你：{"run":"Ga2936078cc","players":["第一位","井绘…'],
-    });
-    value.packet.reply.hint = '本轮可以选 guess10（薰衣草）。';
-    const h = harness(value);
     h.setSubmitResponse(body({ ok: true, receipt: { ok: false, code: 'WORLD_REFUSED', reason: '这个选项未生效' } }));
     await h.world.start(h.host);
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
     const submit = h.world.tools()[0].handler;
-    const args = (choice: string) => ({
-      turn_id: value.turn_id, answer: JSON.stringify({ action: 'none', world: { do: 'door_step', run: 'Ga2936078cc', choice } }),
-    });
-    expect(await submit(args('guess1'), call)).toMatchObject({ failed: true });
-    expect(await submit(args('guess10'), call)).toContain('本回合已交卷，不能重交');
-    expect(await submit(args('guess10'), call)).toMatchObject({ failed: true });
-    expect(h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'))).toHaveLength(1);
+    const args = { turn_id: value.turn_id, answer: '{"action":"none","world":{"do":"door_step","run":"Ga2936078cc","choice":"guess1"}}' };
+    expect(await submit(args, call)).toContain('本回合已交卷，不能重交');
+    expect(await submit(args, call)).toMatchObject({ failed: true });
+    const posts = h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'));
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0].init?.body))).toMatchObject({ answer: args.answer });
   });
 
   it('does not import game choices from a previous receipt into the next round', async () => {
