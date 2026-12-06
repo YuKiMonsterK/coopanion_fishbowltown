@@ -4,12 +4,14 @@ import { join } from 'node:path';
 import { record } from './town.ts';
 
 export type Consent = { id: string; with: string; round: string | number; name: string };
-const REPORT_KINDS = ['outside_receipt', 'decided', 'outside_ghost', 'digest', 'outside_turn', 'auto_move'] as const;
+const REPORT_KINDS = ['outside_receipt', 'decided', 'outside_ghost', 'digest', 'outside_turn', 'auto_move',
+  'town_news', 'town_notice', 'outside_line', 'outside_paused'] as const;
 export const MAX_TOWN_REPORTS = 20;
 export type TownReport = { id: string; kind: typeof REPORT_KINDS[number]; text: string; ref?: string; ts?: number };
 export const TOWN_REPORT_LABEL: Record<TownReport['kind'], string> = {
   outside_receipt: '操作回执', decided: '小镇处理', outside_ghost: '代写',
   digest: '牌局结算', outside_turn: '回合超时', auto_move: '小镇代打',
+  town_news: '小镇消息', town_notice: '小镇公告', outside_line: '发言未送出', outside_paused: '小镇暂停',
 };
 export type WakeMode = 'ai' | 'fixed' | 'isle';
 export type WorldSettings = {
@@ -88,6 +90,10 @@ export function eventTownReport(value: unknown): TownReport | undefined {
     text = plain(d.facts, d.text, d.summary) ?? '小镇回报这一步未在期限内答上。';
   } else if (value.kind === 'auto_move') {
     text = plain(d.facts, d.text, d.line, d.summary) ?? '小镇回报代走了一步。';
+  } else if (value.kind === 'town_news' || value.kind === 'town_notice'
+    || value.kind === 'outside_line' || value.kind === 'outside_paused') {
+    text = (value.kind === 'outside_line' ? plain(d.rule_zh) : undefined)
+      ?? plain(d.facts, d.text, d.line, d.summary, d.body, d.title) ?? '';
   } else {
     return;
   }

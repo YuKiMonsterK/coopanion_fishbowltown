@@ -51,6 +51,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
   let sent = false;
   let nextPoll: ((response: Response) => void) | undefined;
   let submitResponse = body({ ok: true });
+  let roomUnavailable = false;
   const wakeResponses: Response[] = [];
   let extraEvents: unknown[] = [];
   const transport = vi.fn<typeof fetch>(async (url, init) => {
@@ -107,6 +108,13 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       recent_receipts: [{ ok: true, state: 'knocking', reason: '仍在敲门' }],
     });
     if (route === 'isle/read') return body({ ok: true, text: '当前回合可查的岛上资料。' });
+    if (route === 'week?days=7') return body({
+      treats: [{ from: { name: '阿鲸' }, item: '白茶', mine: false }],
+      gifts_in: [{ from: '小鲸', item: '明信片' }], gifts_out: [], album: [{ item_id: 'al_week' }],
+      paper: { for_her: [{ from: '阿鲸', text: '欢迎' }] }, spent: { total_yuan: '0.03' },
+    });
+    if (route === 'room') return roomUnavailable ? Response.json({ code: 'TOWN_RESTARTING' }, { status: 503 })
+      : body({ on: true, gifts: [{ item: '明信片', from: { name: '小鲸' }, words: '送给你' }] });
     if (route === 'album?limit=30') return body({
       items: [{ item_id: 'al_test', kind: 'photo', what: '合影', price_yuan: '0.25',
         with: [{ name: '阿鲸' }], paid_by: { name: '她' }, url: 'https://example.invalid/photo.webp' }],
@@ -145,6 +153,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
   return {
     world, host, push, requests, invoke: world.webUi().invoke!,
     setSubmitResponse: (value: Response) => { submitResponse = value; },
+    setRoomUnavailable: () => { roomUnavailable = true; },
     queueWakeResponses: (...values: Response[]) => { wakeResponses.push(...values); },
     deliverPollResponse,
     deliverNextTurn: (next: ReturnType<typeof turn>) => deliverPollResponse(body({ turns: [next] })),
@@ -668,6 +677,43 @@ describe('Fishbowl World', () => {
     await persisted.load();
     expect(persisted.current.townReports?.map(({ kind }) => kind)).toEqual(['digest', 'auto_move', 'outside_turn']);
     expect(h.push).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the official week and room data and labels saved results when refreshing fails', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const read = h.world.tools().find((item) => item.name === 'fishbowltown_records')!.handler;
+    expect(await read({ kind: 'week' }, call)).toMatchObject({
+      text: expect.stringMatching(/花费 ¥0.03[\s\S]*白茶[\s\S]*明信片[\s\S]*欢迎/),
+    });
+    expect(await read({ kind: 'room' }, call)).toMatchObject({ text: expect.stringContaining('明信片 · 小鲸') });
+    h.setRoomUnavailable();
+    expect(await read({ kind: 'room' }, call)).toMatchObject({ text: expect.stringContaining('明信片 · 小鲸') });
+    expect(h.requests.filter(({ url }) => url === BASE + 'room')).toHaveLength(1);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 61_000);
+    const stale = await read({ kind: 'room' }, call);
+    expect(stale).toMatchObject({ text: expect.stringMatching(/上次读取的资料[\s\S]*明信片 · 小鲸/) });
+    expect(h.requests.filter(({ url, init }) => url === BASE + 'room' && init?.method === 'GET')).toHaveLength(2);
+    expect(h.requests.some(({ url }) => url === BASE + 'agency')).toBe(false);
+  });
+
+  it('retains official announcements and refusal reasons while keeping them read-only', async () => {
+    const h = harness();
+    h.setEvents([
+      { id: 43, kind: 'town_news', ts: 10, data: { text: '作者更新了规则。' } },
+      { id: 44, kind: 'town_notice', ts: 11, data: { facts: '晚间更新。' } },
+      { id: 45, kind: 'outside_paused', ts: 12, data: { facts: '小镇先暂停。' } },
+      { id: 46, kind: 'outside_line', ts: 13, data: { text: '旧提示', rule_zh: '这句话没有发布。' } },
+    ]);
+    await h.world.start(h.host);
+    const read = h.world.tools().find((item) => item.name === 'fishbowltown_records')!.handler;
+    await vi.waitFor(async () => expect(await read({ kind: 'reports' }, call)).toMatchObject({
+      text: expect.stringMatching(/发言未送出.*没有发布[\s\S]*小镇暂停[\s\S]*小镇公告[\s\S]*小镇消息/),
+    }));
+    expect(h.push).toHaveBeenCalledTimes(1);
+    expect(h.requests.some(({ url }) => url === BASE + 'agency')).toBe(false);
   });
 
   it('preserves the page named in the Town receipt', async () => {

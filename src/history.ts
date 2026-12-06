@@ -75,6 +75,47 @@ function yuan(value: unknown): string | undefined {
   return `${match[1]}¥${match[2]}.${cents}`;
 }
 
+export function roomGiftText(data: ObjectData): string | undefined {
+  if (data.on === false) return '小镇目前未开放房间礼物。';
+  if (!Array.isArray(data.gifts)) return;
+  const lines = data.gifts.filter(record).slice(0, 15).map((gift) =>
+    [historyTimestamp(gift.at), textField(gift.item), visitName(gift.from), textField(gift.occasion), textField(gift.words)]
+      .filter(Boolean).join(' · ')).filter(Boolean);
+  if (lines.length) return ['房间里收到的礼物：', ...lines.map((line) => '- ' + line)].join('\n');
+  if (!data.gifts.length) return '小镇记录的房间里没有礼物。';
+}
+
+export function weekText(data: ObjectData): string | undefined {
+  const groups: [string, unknown, (item: ObjectData) => unknown[]][] = [
+    ['请客', data.treats, (item) => [item.mine === true ? visitName(item.to) : visitName(item.from),
+      item.mine === true ? '她请的' : item.mine === false ? '请她的' : undefined, textField(item.item), textField(item.where)]],
+    ['收到的礼物', data.gifts_in, (item) => [visitName(item.from), textField(item.item), textField(item.occasion), textField(item.words)]],
+    ['送出的礼物', data.gifts_out, (item) => [visitName(item.to), textField(item.item), textField(item.occasion)]],
+    ['出游', data.trips, (item) => [textField(item.place), visitName(item.with), textField(item.note)]],
+    ['聚会', data.parties, (item) => [textField(item.title) ?? textField(item.kind), textField(item.place), textField(item.summary)]],
+  ];
+  const paper = record(data.paper) ? data.paper : undefined;
+  if (paper) {
+    groups.push(['日报留言', paper.notes, (item) => [textField(item.kind), visitName(item.to), textField(item.text)]],
+      ['收到的日报留言', paper.for_her, (item) => [visitName(item.from), textField(item.text)]]);
+  }
+  const entries = groups.flatMap(([label, source, fields]) => {
+    if (!Array.isArray(source)) return [];
+    const lines = source.filter(record).slice(0, 5).map((item) =>
+      [historyTimestamp(item.at), ...fields(item)].filter(Boolean).join(' · ')).filter(Boolean);
+    return lines.length ? [label, ...lines.map((line) => '- ' + line)] : [];
+  });
+  const from = historyTimestamp(data.since);
+  const until = historyTimestamp(data.until);
+  const spent = record(data.spent) ? yuan(data.spent.total_yuan) : undefined;
+  const album = Array.isArray(data.album) ? data.album.length : undefined;
+  const summary = [spent === undefined ? undefined : `花费 ${spent}`, album === undefined ? undefined : `相册新增 ${album} 项`]
+    .filter(Boolean).join(' · ');
+  if (!summary && !entries.length && !groups.some(([, source]) => Array.isArray(source))) return;
+  return ['小镇一周记录', from && until ? `${from} ～ ${until}` : undefined, summary,
+    ...(entries.length ? entries : ['这段期间没有请客、送礼、出游、聚会或日报留言记录。'])].filter(Boolean).join('\n');
+}
+
 export function albumText(data: ObjectData): string | undefined {
   const { items, making, given_back: refunded } = data;
   const groups = [items, making, refunded];

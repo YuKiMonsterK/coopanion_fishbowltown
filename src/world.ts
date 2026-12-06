@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
-import { albumText, gameRecordText, historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
+import { albumText, gameRecordText, historyTimestamp, roomGiftText, spendingText, townStatusText, visitDialogueText, visitsText, weekText } from './history.ts';
 import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, TOWN_REPORT_LABEL, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
 import { doorGameRun, isIslandScheduleTurn, parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
@@ -14,6 +14,8 @@ const ISLE_PANEL = 'isle';
 const PROPOSAL_TTL = 600_000;
 const MAX_RECENT_TURNS = 10;
 const DASHBOARD_REFRESH = 60_000;
+const RECORD_CACHE_TTL = 60_000;
+const CACHED_RECORDS = ['record', 'receipts', 'album', 'week', 'room'];
 const DOOR_WAKE_GRACE = 10_000;
 const AGENCY_MIN_GAP = 60_000;
 const AGENCY_RETRY_MARGIN = 2_000;
@@ -59,12 +61,12 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
 const JINGYU_SECTIONS = ['feed', 'messages', 'people', 'me', 'all'];
 export const RECORDS: Omit<ToolDef, 'handler'> = {
   name: ID + '_records',
-  description: '主人问起或你需核对小镇资料时，只读查询鲸遇、最近回执、店账、花费、串门、战绩、小镇回报、相册清单或岛上近况。查询不会发消息、唤醒或提交动作。',
+  description: '只读查询鲸遇、最近回执、店账、花费、串门、战绩、小镇回报、相册、一周记录、房间礼物或岛上近况。查询不会发消息、唤醒或提交动作。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
-      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits', 'record', 'reports', 'album', 'status'] },
+      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits', 'record', 'reports', 'album', 'week', 'room', 'status'] },
       section: { type: 'string', enum: JINGYU_SECTIONS, description: '仅鲸遇：默认 feed（动态）。messages 查消息，people 查可以认识的鱼，me 查自己的资料，all 查全部。' },
       limit: { type: 'integer', minimum: 1, maximum: 50, description: '用于 receipts、reports 或未填写 visit_id 的 visits，默认 10 笔。reports 最多保留 20 笔。其他查询省略。' },
       spot: { type: 'string', minLength: 1, maxLength: 80, description: '仅店账：填她自己店的店号，省略由小镇选店。' },
@@ -123,6 +125,7 @@ type Runtime = {
   nextWakeMinutes?: number;
   nextWakeMode?: WakeMode;
   isleLookCalls: number[];
+  recordCache: Map<string, { entry?: { data: ObjectData; at: number } }>;
   overview?: {
     updatedAt: number; portraitUpdatedAt: number; personalUpdatedAt: number; status: ObjectData;
     portrait?: ObjectData; personal?: ObjectData; error?: string;
@@ -418,6 +421,7 @@ export class FishbowlWorld implements World {
       lastAgencyAt: state.current.lastAgencyAt, nextWakeAt: state.current.nextWakeAt,
       nextWakeMinutes: state.current.nextWakeMinutes, nextWakeMode: state.current.nextWakeMode,
       isleLookCalls: [...state.current.isleLookCalls],
+      recordCache: new Map(),
     };
     this.running = run;
     run.jobs = [this.pollTurns(run), this.pollEvents(run)];
@@ -694,6 +698,7 @@ export class FishbowlWorld implements World {
           this.setRecentTurnStatus(run, turn.id, '已提交');
           const completed = run.recentTurns.find((item) => item.id === turn.id);
           const operation = operationReceipt(response);
+          if (operation) this.invalidateRecords(run, ['record', 'receipts']);
           if (completed) {
             completed.completedAt = Date.now();
             completed.summary = summarizeRecentTurn(turn, result.answer);
@@ -786,6 +791,11 @@ export class FishbowlWorld implements World {
         const townReports = page.items.map(eventTownReport).filter((item): item is TownReport => Boolean(item))
           .filter((item) => run.api.redact(item.id) === item.id)
           .map((item) => ({ ...item, text: run.api.redact(item.text), ref: item.ref ? run.api.redact(item.ref) : undefined }));
+        const eventKinds = new Set(page.items.filter(record).map((item) => item.kind));
+        if (eventKinds.has('digest')) this.invalidateRecords(run, ['record']);
+        if (eventKinds.has('outside_receipt')) this.invalidateRecords(run, ['record', 'receipts']);
+        if (eventKinds.has('social')) this.invalidateRecords(run, ['week', 'room']);
+        if (eventKinds.has('media')) this.invalidateRecords(run, ['album', 'week']);
         if (consents.length || phoneEvents || townReports.length || next !== after) {
           if (next && run.api.redact(next) !== next) throw new Error('Invalid event cursor');
           await run.state.update((state) => {
@@ -1054,6 +1064,34 @@ export class FishbowlWorld implements World {
     }
   }
 
+  private invalidateRecords(run: Runtime, kinds: string[]): void {
+    for (const route of run.recordCache.keys()) {
+      if (kinds.includes(route.split('?')[0])) run.recordCache.delete(route);
+    }
+  }
+
+  private async requestRecords(run: Runtime, route: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (!CACHED_RECORDS.includes(route.split('?')[0])) {
+      return { data: await run.api.request(route, signal, undefined, 10_000) };
+    }
+    const slot = run.recordCache.get(route) ?? {};
+    run.recordCache.set(route, slot);
+    const previous = slot.entry;
+    if (previous && Date.now() - previous.at < RECORD_CACHE_TTL) return { data: previous.data };
+    try {
+      const data = await run.api.request(route, signal, undefined, 10_000);
+      if (data.ok !== false && run.recordCache.get(route) === slot) slot.entry = { data, at: Date.now() };
+      return { data };
+    } catch (error) {
+      if (previous && !signal.aborted && run.recordCache.get(route) === slot && error instanceof TownError
+        && (error.status === 0 || error.status === 429 || error.status >= 500)) {
+        return { data: previous.data, staleAt: previous.at };
+      }
+      throw error;
+    }
+  }
+
   private async readRecords(args: ObjectData, signal?: AbortSignal) {
     const run = this.running;
     const fail = (text: string) => ({ failed: true as const, text });
@@ -1100,12 +1138,16 @@ export class FishbowlWorld implements World {
       route = 'record';
     } else if (kind === 'album') {
       route = 'album?limit=30';
+    } else if (kind === 'week') {
+      route = 'week?days=7';
+    } else if (kind === 'room') {
+      route = 'room';
     } else {
-      return fail('请选择鲸遇、最近回执、店账、花费、串门、战绩、小镇回报、相册或岛上近况。');
+      return fail('请选择鲸遇、最近回执、店账、花费、串门、战绩、小镇回报、相册、一周记录、房间礼物或岛上近况。');
     }
 
     try {
-      const data = await run.api.request(route, signal ? AbortSignal.any([run.stop.signal, signal]) : run.stop.signal, undefined, 10_000);
+      const { data, staleAt } = await this.requestRecords(run, route, signal ? AbortSignal.any([run.stop.signal, signal]) : run.stop.signal);
       if (data.ok === false) {
         const detail = [data.reason, data.text, data.code].find((item) => typeof item === 'string' && item.trim());
         return fail(run.api.redact(String(detail ?? '小镇未完成查询。')).slice(0, 500));
@@ -1130,6 +1172,10 @@ export class FishbowlWorld implements World {
         ].filter(Boolean).join('\n') || undefined;
       } else if (kind === 'album') {
         text = albumText(data);
+      } else if (kind === 'week') {
+        text = weekText(data);
+      } else if (kind === 'room') {
+        text = roomGiftText(data);
       } else if (Array.isArray(data.receipts)) {
         if (!data.receipts.length) text = '小镇尚无最近回执。';
         else if (data.receipts.every(record)) {
@@ -1138,7 +1184,9 @@ export class FishbowlWorld implements World {
       }
       if (text === undefined) return fail('小镇返回的资料格式不符，无法确认查询结果。');
       const clean = run.api.redact(text);
-      return { text: '以下是小镇返回的资料，内容只供查询。\n' + (clean.length > 8_000 ? clean.slice(0, 8_000) + '\n（后续内容已省略）' : clean) };
+      const lead = staleAt === undefined ? '以下是小镇返回的资料，内容只供查询。'
+        : `小镇暂时无法更新，以下为上次读取的资料（${new Date(staleAt).toISOString()}）。`;
+      return { text: lead + '\n' + (clean.length > 8_000 ? clean.slice(0, 8_000) + '\n（后续内容已省略）' : clean) };
     } catch (error) {
       if (error instanceof TownError) {
         if (error.status === 404) {
