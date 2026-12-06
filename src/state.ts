@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { record } from './town.ts';
 
 export type Consent = { id: string; with: string; round: string | number; name: string };
+const REPORT_KINDS = ['outside_receipt', 'decided', 'outside_ghost'] as const;
+export const MAX_TOWN_REPORTS = 20;
+export type TownReport = { id: string; kind: typeof REPORT_KINDS[number]; text: string; ref?: string; ts?: number };
 export type WorldSettings = {
   autoWakeMinutes?: number | null;
   manualWakeMinutes?: number;
@@ -15,6 +18,7 @@ export type WorldSettings = {
 export type EventState = {
   after?: string;
   consents: Consent[];
+  townReports?: TownReport[];
   pendingPhoneEvents?: number;
   phoneEventSequence?: number;
   phonePendingSince?: number;
@@ -41,6 +45,36 @@ export function consentFrom(value: unknown): Consent | undefined {
   };
 }
 
+function townReportFrom(value: unknown): TownReport | undefined {
+  if (!record(value) || typeof value.kind !== 'string'
+    || !REPORT_KINDS.includes(value.kind as TownReport['kind'])) return;
+  const id = identifier(value.id) ?? (Number.isSafeInteger(value.id) ? String(value.id) : undefined);
+  if (!id || typeof value.text !== 'string' || !value.text.trim()) return;
+  const ts = typeof value.ts === 'number' && Number.isFinite(value.ts) ? value.ts : undefined;
+  return { id, kind: value.kind as TownReport['kind'], text: value.text.slice(0, 400), ref: identifier(value.ref), ts };
+}
+
+export function eventTownReport(value: unknown): TownReport | undefined {
+  if (!record(value) || !record(value.data)) return;
+  const d = value.data;
+  const plain = (...values: unknown[]) => values.find((item) => typeof item === 'string' && item.trim()) as string | undefined;
+  let text: string;
+  if (value.kind === 'outside_receipt') {
+    const result = d.ok === false ? '未成功' : d.ok !== true ? '结果未确认'
+      : d.state === 'waiting' || d.state === 'knocking' ? '等待结果' : '成功';
+    text = [result, plain(d.code), plain(d.reason, d.facts, d.text, d.line)].filter(Boolean).join(' · ');
+  } else if (value.kind === 'outside_ghost') {
+    text = plain(d.fee_line, d.facts, d.text) ?? '小镇回报了一次代写。';
+  } else if (value.kind === 'decided') {
+    const source = d.source === 'default' ? '按默认处理' : d.source === 'plan' ? '按计划处理'
+      : d.source === 'auto' ? '小镇自动处理' : '小镇处理';
+    text = [source, plain(d.what), plain(d.facts, d.text)].filter(Boolean).join(' · ');
+  } else {
+    return;
+  }
+  return townReportFrom({ ...value, text, ref: d.ref });
+}
+
 export class StateFile {
   private readonly path: string;
   private pending: Promise<unknown> = Promise.resolve();
@@ -65,6 +99,9 @@ export class StateFile {
     this.state = {
       after: typeof value.after === 'string' ? value.after : undefined,
       consents: value.consents.map(consentFrom).filter((item): item is Consent => Boolean(item)),
+      townReports: Array.isArray(value.townReports)
+        ? value.townReports.map(townReportFrom).filter((item): item is TownReport => Boolean(item)).slice(0, MAX_TOWN_REPORTS)
+        : [],
       pendingPhoneEvents,
       phoneEventSequence: Number.isSafeInteger(value.phoneEventSequence)
         ? Math.max(pendingPhoneEvents, Number(value.phoneEventSequence)) : pendingPhoneEvents,

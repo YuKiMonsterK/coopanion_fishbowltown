@@ -237,9 +237,14 @@ function mountPanel(ctx, page) {
         const recentList = document.createElement('div');
         recentList.className = 'fb-list';
         recentCard.append(recentList);
+        const townReportCard = card('小镇回报');
+        townReportCard.classList.add('fb-wide');
+        const townReportList = document.createElement('ul');
+        townReportList.className = 'fb-list';
+        townReportCard.append(townReportList);
         statusCard.classList.add('fb-connection-card');
         for (const metric of [idleCard, nextWakeCard, balanceCard, ghostCard]) metric.classList.add('fb-metric');
-        overviewGrid.append(pendingCard, phoneUnreadCard, statusCard, idleCard, nextWakeCard, balanceCard, ghostCard, recentCard, accessCard);
+        overviewGrid.append(pendingCard, phoneUnreadCard, statusCard, idleCard, nextWakeCard, balanceCard, ghostCard, recentCard, townReportCard, accessCard);
         overviewPage.append(overviewGrid);
 
         const islePage = document.createElement('section');
@@ -428,6 +433,7 @@ function mountPanel(ctx, page) {
         let busy = false;
         let pendingFingerprint = '';
         let recentFingerprint = '';
+        let townReportFingerprint = '';
         let settingsFingerprint = '';
         let settingsDirty = false;
         let wakeSettingsDirty = false;
@@ -566,9 +572,31 @@ function mountPanel(ctx, page) {
               detail.textContent = details.join(' · ');
               entry.append(detail);
             }
+            if (turn.missedMoves?.length) {
+              const moves = document.createElement('p');
+              moves.className = 'fb-muted';
+              moves.textContent = `小镇代打记录：${turn.missedMoves.join('、')}`;
+              entry.append(moves);
+            }
             recentList.append(entry);
           }
           if (!recentList.childElementCount) recentList.append(makeEmpty('本次启动后尚未收到回合。'));
+        }
+
+        function renderTownReports(reports) {
+          const labels = { outside_receipt: '操作回执', decided: '小镇处理', outside_ghost: '代写' };
+          townReportList.replaceChildren();
+          for (const item of reports ?? []) {
+            const row = document.createElement('li');
+            const time = Number.isFinite(item.ts) ? new Date(item.ts * 1_000).toLocaleString('zh-CN') : '';
+            row.textContent = [time, labels[item.kind], item.text, item.ref].filter(Boolean).join(' · ');
+            townReportList.append(row);
+          }
+          if (!townReportList.childElementCount) {
+            const empty = document.createElement('li');
+            empty.textContent = '尚未收到小镇回报。';
+            townReportList.append(empty);
+          }
         }
 
         async function renderLocal() {
@@ -604,11 +632,16 @@ function mountPanel(ctx, page) {
                 renderPending(data);
               }
               const recentKey = JSON.stringify((data.recentTurns ?? []).map((turn) => [
-                turn.id, formatRecentTurnTime(turn), turn.summary, turn.deliveredAt, turn.receipt,
+                turn.id, formatRecentTurnTime(turn), turn.summary, turn.deliveredAt, turn.receipt, turn.missedMoves,
               ]));
               if (recentKey !== recentFingerprint) {
                 recentFingerprint = recentKey;
                 renderRecent(data.recentTurns);
+              }
+              const reportKey = JSON.stringify(data.townReports ?? []);
+              if (reportKey !== townReportFingerprint) {
+                townReportFingerprint = reportKey;
+                renderTownReports(data.townReports);
               }
             }
             const settings = data.settings ?? {};

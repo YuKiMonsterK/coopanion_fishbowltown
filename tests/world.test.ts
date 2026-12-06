@@ -64,6 +64,8 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
         init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
       });
     }
+    if (route === 'isle/static') return body({ version: 'a1b2c3', blocks: { rules: `岛规甲 ${CODE}`, goods: ['官方货品'] } });
+    if (route === 'isle/static?v=a1b2c3') return body({ version: 'd4e5f6', blocks: { rules: '岛规乙' } });
     if (route.startsWith('events?')) return body({ next: 42, items: [{
       id: 41, kind: 'heart_consent', data: { with: { fish_id: 'f_synthetic', name: '测试鱼' }, round: 2 },
     }, ...extraEvents] });
@@ -509,16 +511,68 @@ describe('Fishbowl World', () => {
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
     const tool = h.world.tools().find((item) => item.name === 'fishbowltown_look')!;
     expect(await tool.handler({ turn_id: 'ot_missing', topic: '玩的' }, call)).toMatchObject({ failed: true });
-    expect(await tool.handler({ turn_id: 'ot_synthetic', topic: '玩的', spot: 's_26e4ee75' }, call))
+    expect(await tool.handler({ turn_id: 'ot_synthetic', topic: '地图', near: '码头' }, call))
       .toMatchObject({ text: '当前回合可查的岛上资料。' });
     const reads = h.requests.filter(({ url }) => url === BASE + 'isle/read');
     expect(reads).toHaveLength(1);
     expect(reads[0].init?.method).toBe('POST');
     expect(JSON.parse(String(reads[0].init?.body))).toEqual({
-      turn: 'ot_synthetic', read: { do: 'look', topic: '玩的', spot: 's_26e4ee75' },
+      turn: 'ot_synthetic', read: { do: 'look', topic: '地图', near: '码头' },
     });
     expect(new Headers(reads[0].init?.headers).get('User-Agent')).toMatch(/^cortico-world-fishbowltown\/\d/);
     expect(h.requests.some(({ url }) => url.endsWith('/turns/ot_synthetic'))).toBe(false);
+    await tool.handler({ topic: '价', good: 'black_tea' }, call);
+    const price = h.requests.find(({ url }) => url === BASE + 'isle/look');
+    expect(JSON.parse(String(price?.init?.body))).toEqual({ read: { topic: '价', good: 'black_tea' } });
+  });
+
+  it('loads official island rules by version without querying again for an identical version', async () => {
+    const value = turn();
+    Object.assign(value.packet, { isle: { static: 'a1b2c3' } });
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const first = String(await h.push.mock.calls[0][0].render());
+    expect(first).toContain('岛规甲 [已遮蔽]');
+    expect(first).toContain('官方货品');
+    expect(first).not.toContain(CODE);
+    for (const [index, version, text] of [[2, 'a1b2c3', '岛规甲'], [3, 'd4e5f6', '岛规乙']] as const) {
+      const next = turn();
+      next.turn_id = 'ot_rules_' + index;
+      Object.assign(next.packet, { isle: { static: version } });
+      await h.deliverNextTurn(next);
+      await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(index));
+      expect(String(await h.push.mock.calls[index - 1][0].render())).toContain(text);
+    }
+    expect(h.requests.filter(({ url }) => url.startsWith(BASE + 'isle/static')).map(({ url }) => url))
+      .toEqual([BASE + 'isle/static', BASE + 'isle/static?v=a1b2c3']);
+  });
+
+  it('retains Town report summaries and shows known substitute moves without forwarding private messages', async () => {
+    const value = turn('game');
+    Object.assign(value.packet, { missed: [{ move: 'pass' }, { cause: 'timeout' }] });
+    const h = harness(value);
+    h.setEvents([
+      { id: 43, kind: 'outside_receipt', ts: 10, data: { ok: false, code: 'REFUSED', reason: `没有执行 ${CODE}`, ref: 'G_test' } },
+      { id: 44, kind: 'decided', ts: 11, data: { source: 'default', facts: '默认向左走' } },
+      { id: 45, kind: 'outside_ghost', ts: 12, data: { fee_line: '代写 ¥0.01' } },
+      { id: 45, kind: 'outside_ghost', ts: 12, data: { fee_line: '代写 ¥0.01' } },
+      { id: 46, kind: 'phone', ts: 13, data: { text: 'private incoming message' } },
+    ]);
+    await h.world.start(h.host);
+    await vi.waitFor(async () => expect(await h.invoke('overview', 'status', [])).toMatchObject({
+      recentTurns: [{ missedCount: 2, missedMoves: ['pass'] }],
+      townReports: [
+        { id: '45', text: '代写 ¥0.01' },
+        { id: '44', text: '按默认处理 · 默认向左走' },
+        { id: '43', text: '未成功 · REFUSED · 没有执行 [已遮蔽]', ref: 'G_test' },
+      ],
+    }));
+    const persisted = new StateFile(scratchDir, CODE);
+    await persisted.load();
+    expect(persisted.current.townReports).toHaveLength(3);
+    expect(JSON.stringify(persisted.current)).not.toMatch(/private incoming message|fbo_synthetic/u);
+    expect(h.push).toHaveBeenCalledTimes(1);
   });
 
   it('preserves the page named in the Town receipt', async () => {

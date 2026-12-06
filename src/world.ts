@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
 import { albumText, gameRecordText, historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
-import { eventConsent, identifier, StateFile, type Consent, type WorldSettings } from './state.ts';
+import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, type Consent, type TownReport, type WorldSettings } from './state.ts';
 import { parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
 
@@ -44,6 +44,8 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
       topic: { type: 'string', minLength: 1, maxLength: 80 },
       turn_id: { type: 'string', description: '当前仍能回答的自主回合编号；填写时走小镇的 isle/read，不会消耗交卷机会。' },
       spot: { type: 'string', minLength: 1, maxLength: 60, description: '店号、地号、楼号或地名。查询「样子」时必须填写；「我的店」也可用。' },
+      near: { type: 'string', minLength: 1, maxLength: 60, description: '查某处附近的地图、地、楼、铺位、店或田，填地名或编号。' },
+      good: { type: 'string', minLength: 1, maxLength: 60, description: '查价格时填写小镇提供的货号。' },
       verb: { type: 'string', maxLength: 80 },
       filter: { type: 'string', maxLength: 80 },
       page: { type: 'integer', minimum: 1, maximum: 100 },
@@ -87,6 +89,7 @@ type RecentTurn = {
   wakeSource?: '自动排程' | '唤醒请求';
   competitionWake?: boolean;
   missedCount?: number;
+  missedMoves?: string[];
   receipt?: '成功' | '未成功' | '等待结果' | '结果未确认';
   summary?: string;
 };
@@ -99,6 +102,8 @@ type Runtime = {
   proposals: Map<string, PendingProposal>;
   choices: Set<string>;
   recentTurns: RecentTurn[];
+  isleRules?: { version: string; text: string };
+  isleRulesRequests: Map<string, Promise<string>>;
   jobs: Promise<void>[];
   stateReady: boolean;
   wakeAt: number;
@@ -377,7 +382,7 @@ export class FishbowlWorld implements World {
     const run: Runtime = {
       stop: new AbortController(), api, host, state,
       turns: new Map(), proposals: new Map(), choices: new Set(), jobs: [],
-      recentTurns: [], stateReady: true, wakeAt: 0, status: '正在连接', eventStatus: '',
+      recentTurns: [], isleRulesRequests: new Map(), stateReady: true, wakeAt: 0, status: '正在连接', eventStatus: '',
       phoneWakeAttemptAt: 0,
       lastAgencyAt: state.current.lastAgencyAt, nextWakeAt: state.current.nextWakeAt,
       nextWakeMinutes: state.current.nextWakeMinutes, nextWakeMode: state.current.nextWakeMode,
@@ -472,6 +477,7 @@ export class FishbowlWorld implements World {
           wakeInMs: run?.nextWakeAt ? Math.max(0, run.nextWakeAt - Date.now()) : undefined,
           settings: run?.state.current.settings ?? this.promptSettings,
           recentTurns: run?.recentTurns ?? [],
+          townReports: run?.state.current.townReports ?? [],
         };
         if (method === 'promptTemplate') return { prompt: await readFile(ENV_PROMPT, 'utf8') };
         if (method === 'saveTownCode') return this.saveTownCode(args[0]);
@@ -540,28 +546,42 @@ export class FishbowlWorld implements World {
           const deliveryKey = randomUUID();
           const reasons = Array.isArray(turn.packet.reasons) ? turn.packet.reasons : [];
           const competitionWake = turn.kind === 'agency' && reasons.includes('door');
+          const urgent = competitionWake || turn.kind === 'game' || turn.kind === 'build';
+          const rulesVersion = turn.kind === 'agency' && record(turn.packet.isle) && typeof turn.packet.isle.static === 'string'
+            && /^[a-f0-9]{6,64}$/iu.test(turn.packet.isle.static) ? turn.packet.isle.static : undefined;
+          const rules = rulesVersion && turn.deadline - Date.now() > 4_000
+            ? this.isleRulesFor(run, rulesVersion) : undefined;
           const wakeSource = turn.kind !== 'agency' ? undefined
             : reasons.includes('pulled') ? '唤醒请求' : reasons.includes('wake') ? '自动排程' : undefined;
+          const missed = Array.isArray(turn.packet.missed) ? turn.packet.missed : undefined;
           run.turns.set(turn.id, { ...turn, phoneThrough });
           run.recentTurns.unshift({
             id: turn.id, kind: turn.kind, receivedAt: Date.now(), deadline: turn.deadline,
             deliveryKey, status: '待投递', wakeSource, competitionWake,
-            missedCount: Array.isArray(turn.packet.missed) ? turn.packet.missed.length : undefined,
+            missedCount: missed?.length,
+            missedMoves: missed?.slice(0, 4).flatMap((item) => record(item) && typeof item.move === 'string' && item.move.trim()
+              ? [run.api.redact(item.move).slice(0, 120)] : []),
           });
           run.recentTurns.length = Math.min(run.recentTurns.length, MAX_RECENT_TURNS);
           try {
+            const render = (guide = '') => signal.aborted || turn.deadline <= Date.now() ? null
+              : (turn.kind === 'game'
+                ? '鱼缸岛即时游戏。读本步 hint 和回合内的合法选项；需要 ID 时请照抄，勿猜。按期限立即用 fishbowltown_submit 回答。\n'
+                : competitionWake
+                  ? '小镇标记门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
+                  : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n')
+                + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content;
             run.host.pushDeferred({
               type: TURN_EVENT,
               origin: 'external',
               senderKey: ID,
               meta: { fishbowlDeliveryKey: deliveryKey },
-              render: () => signal.aborted || turn.deadline <= Date.now() ? null
-                : (turn.kind === 'game'
-                  ? '鱼缸岛即时游戏。读本步 hint 和回合内的合法选项；需要 ID 时请照抄，勿猜。按期限立即用 fishbowltown_submit 回答。\n'
-                  : competitionWake
-                    ? '小镇标记门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
-                    : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n') + choiceGuide + content,
-              }, { trigger: competitionWake || turn.kind === 'game' || turn.kind === 'build' ? 'preempt' : 'flush' });
+              render: () => {
+                const guide = rulesVersion && run.isleRules?.version === rulesVersion ? run.isleRules.text : '';
+                if (guide || urgent || !rules || turn.deadline - Date.now() <= 4_000) return render(guide);
+                return rules.then(render);
+              },
+              }, { trigger: urgent ? 'preempt' : 'flush' });
           } catch {
             run.turns.delete(turn.id);
             this.setRecentTurnStatus(run, turn.id, '已丢弃');
@@ -674,6 +694,31 @@ export class FishbowlWorld implements World {
     }
   }
 
+  private isleRulesFor(run: Runtime, version: string): Promise<string> {
+    if (run.isleRules?.version === version) return Promise.resolve(run.isleRules.text);
+    const ongoing = run.isleRulesRequests.get(version);
+    if (ongoing) return ongoing;
+    const cachedVersion = run.isleRules?.version;
+    const route = cachedVersion ? 'isle/static?' + new URLSearchParams({ v: cachedVersion }) : 'isle/static';
+    const request = run.api.request(route, run.stop.signal, undefined, 1_500).then((response) => {
+      if (response.version !== version || !record(response.blocks)) return '';
+      const blocks = response.blocks;
+      const text = Object.entries({ rules: '岛上的规矩', verbs: '能做的事', goods: '标准货品', law: '镇规' })
+        .flatMap(([key, title]) => {
+          const block = blocks[key];
+          const lines = typeof block === 'string' ? block : Array.isArray(block)
+            ? block.filter((item): item is string => typeof item === 'string').join('\n') : '';
+          return lines.trim() ? [`〔${title}〕`, lines.trim()] : [];
+        }).join('\n');
+      if (!text) return '';
+      const safeText = run.api.redact(text).slice(0, 24_000);
+      run.isleRules = { version, text: safeText };
+      return safeText;
+    }).catch(() => '').finally(() => { run.isleRulesRequests.delete(version); });
+    run.isleRulesRequests.set(version, request);
+    return request;
+  }
+
   private async pollEvents(run: Runtime): Promise<void> {
     const signal = run.stop.signal;
     let limited = 0;
@@ -690,14 +735,20 @@ export class FishbowlWorld implements World {
           .filter((item) => [item.id, item.with, String(item.round)].every((value) => run.api.redact(value) === value))
           .map((item) => ({ ...item, name: run.api.redact(item.name) }));
         const phoneEvents = page.items.filter((item) => record(item) && item.kind === 'phone').length;
-        if (consents.length || phoneEvents || next !== after) {
+        const townReports = page.items.map(eventTownReport).filter((item): item is TownReport => Boolean(item))
+          .filter((item) => run.api.redact(item.id) === item.id)
+          .map((item) => ({ ...item, text: run.api.redact(item.text), ref: item.ref ? run.api.redact(item.ref) : undefined }));
+        if (consents.length || phoneEvents || townReports.length || next !== after) {
           if (next && run.api.redact(next) !== next) throw new Error('Invalid event cursor');
           await run.state.update((state) => {
             const pending = new Map(state.consents.map((item) => [item.with + ':' + item.round, item]));
             for (const item of consents) pending.set(item.with + ':' + item.round, item);
+            const reports = new Map((state.townReports ?? []).map((item) => [item.id, item]));
+            for (const item of townReports) reports.set(item.id, item);
             const oldPhoneCount = state.pendingPhoneEvents ?? 0;
             return {
               ...state, after: next, consents: [...pending.values()],
+              townReports: [...reports.values()].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0)).slice(0, MAX_TOWN_REPORTS),
               pendingPhoneEvents: Math.min(10_000, oldPhoneCount + phoneEvents),
               phoneEventSequence: (state.phoneEventSequence ?? oldPhoneCount) + phoneEvents,
               phonePendingSince: oldPhoneCount > 0 ? state.phonePendingSince : phoneEvents ? Date.now() : state.phonePendingSince,
@@ -804,10 +855,12 @@ export class FishbowlWorld implements World {
   private async isleLook(run: Runtime | undefined, args: unknown, signal?: AbortSignal, timeout = 10_000) {
     if (!run || !record(args) || typeof args.topic !== 'string' || !args.topic.trim() || args.topic.length > 80
       || (args.spot !== undefined && (typeof args.spot !== 'string' || !args.spot.trim() || args.spot.trim().length > 60))
+      || (args.near !== undefined && (typeof args.near !== 'string' || !args.near.trim() || args.near.trim().length > 60))
+      || (args.good !== undefined && (typeof args.good !== 'string' || !args.good.trim() || args.good.trim().length > 60))
       || (args.verb !== undefined && (typeof args.verb !== 'string' || args.verb.length > 80))
       || (args.filter !== undefined && (typeof args.filter !== 'string' || args.filter.length > 80))
       || (args.page !== undefined && (!Number.isInteger(args.page) || Number(args.page) < 1 || Number(args.page) > 100))) {
-      return { failed: true as const, text: '逛岛查询格式无效，请检查 topic、spot、filter、verb 或 page。' };
+      return { failed: true as const, text: '逛岛查询格式无效，请检查 topic、spot、near、good、filter、verb 或 page。' };
     }
     const topic = args.topic.trim();
     if (topic === '样子' && args.spot === undefined) {
@@ -827,6 +880,8 @@ export class FishbowlWorld implements World {
     const query = Object.fromEntries(Object.entries(args).filter(([key]) => ['verb', 'filter', 'page'].includes(key))) as ObjectData;
     query.topic = topic;
     if (typeof args.spot === 'string') query.spot = args.spot.trim();
+    if (typeof args.near === 'string') query.near = args.near.trim();
+    if (typeof args.good === 'string') query.good = args.good.trim();
     try {
       const path = turn ? 'isle/read' : 'isle/look';
       const payload = turn ? { turn: turn.id, read: { ...query, do: 'look' } } : { read: query };
