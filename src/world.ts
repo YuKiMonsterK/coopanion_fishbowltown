@@ -84,6 +84,7 @@ type RecentTurn = {
   status: '待投递' | '待回答' | '处理中' | '已提交' | '已逾期' | '已关闭' | '提交失败' | '已丢弃';
   deliveredAt?: number;
   wakeSource?: '自动排程' | '唤醒请求';
+  competitionWake?: boolean;
   missedCount?: number;
   receipt?: '成功' | '未成功' | '等待结果' | '结果未确认';
   summary?: string;
@@ -537,12 +538,13 @@ export class FishbowlWorld implements World {
             : '';
           const deliveryKey = randomUUID();
           const reasons = Array.isArray(turn.packet.reasons) ? turn.packet.reasons : [];
+          const competitionWake = turn.kind === 'agency' && reasons.includes('door');
           const wakeSource = turn.kind !== 'agency' ? undefined
             : reasons.includes('pulled') ? '唤醒请求' : reasons.includes('wake') ? '自动排程' : undefined;
           run.turns.set(turn.id, { ...turn, phoneThrough });
           run.recentTurns.unshift({
             id: turn.id, kind: turn.kind, receivedAt: Date.now(), deadline: turn.deadline,
-            deliveryKey, status: '待投递', wakeSource,
+            deliveryKey, status: '待投递', wakeSource, competitionWake,
             missedCount: Array.isArray(turn.packet.missed) ? turn.packet.missed.length : undefined,
           });
           run.recentTurns.length = Math.min(run.recentTurns.length, MAX_RECENT_TURNS);
@@ -555,8 +557,10 @@ export class FishbowlWorld implements World {
               render: () => signal.aborted || turn.deadline <= Date.now() ? null
                 : (turn.kind === 'game'
                   ? '鱼缸岛即时游戏。读本步 hint 和回合内的合法选项；需要 ID 时请照抄，勿猜。按期限立即用 fishbowltown_submit 回答。\n'
-                  : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n') + choiceGuide + content,
-              }, { trigger: turn.kind === 'game' || turn.kind === 'build' ? 'preempt' : 'flush' });
+                  : competitionWake
+                    ? '小镇标记门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
+                    : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n') + choiceGuide + content,
+              }, { trigger: competitionWake || turn.kind === 'game' || turn.kind === 'build' ? 'preempt' : 'flush' });
           } catch {
             run.turns.delete(turn.id);
             this.setRecentTurnStatus(run, turn.id, '已丢弃');

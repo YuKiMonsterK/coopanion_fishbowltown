@@ -16,7 +16,7 @@ export const FISHBOWL: WorldDefinition<Config> = {
       [LOOK.name]: '只读查询岛上信息或操作指南。',
       [RECORDS.name]: '只读查询鲸遇、最近回执、店账、花费、串门、战绩、相册或岛上近况。',
     }),
-    // Runtime uses `preempt` for time-critical game/build turns and `flush`
+    // Runtime uses `preempt` for game/build turns and agency turns marked door, and `flush`
     // for the remaining turns, so the self-description leaves trigger open.
     events: [{ type: TURN_EVENT, description: '鱼缸岛送来一个等待她回答的回合。' }],
   },

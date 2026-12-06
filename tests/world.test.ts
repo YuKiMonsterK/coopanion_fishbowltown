@@ -601,6 +601,23 @@ describe('Fishbowl World', () => {
     expect(h.push.mock.calls[0]?.[1]).toEqual({ trigger: 'preempt' });
   });
 
+  it.each([
+    { reasons: ['door', 'wake'], competitionWake: true, trigger: 'preempt' },
+    { reasons: ['pulled', 'wake'], competitionWake: false, trigger: 'flush' },
+  ])('uses the Town door flag to identify and prioritize a competition wake: $reasons', async ({ reasons, competitionWake, trigger }) => {
+    const value = turn();
+    Object.assign(value.packet, { reasons });
+    value.packet.messages[1].content = '轮到你：请用当轮选项。';
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const [event, options] = h.push.mock.calls[0];
+    expect(options).toEqual({ trigger });
+    expect(String(await event.render()).includes('小镇标记门后比赛轮到你')).toBe(competitionWake);
+    expect(await h.invoke('overview', 'status', [])).toMatchObject({ recentTurns: [{ competitionWake }] });
+    expect(h.requests.some(({ url }) => url === BASE + 'agency')).toBe(false);
+  });
+
   it('receives and prioritizes build turns requested by the Town poll', async () => {
     const value = turn('build');
     const h = harness(value);
