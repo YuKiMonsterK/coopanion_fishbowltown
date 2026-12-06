@@ -575,10 +575,8 @@ describe('Fishbowl World', () => {
     expect(JSON.stringify(limited)).not.toMatch(/未交卷|fbo_synthetic_for_tests/);
   });
 
-  it.each([
-    ['她这次什么也没做', '未执行'],
-    ['第一站没收下', '有未完成事项'],
-  ])('keeps the turn submitted when the Town reports %s', async (reason, receipt) => {
+  it('keeps the reason without assigning a completion status based on the wording', async () => {
+    const reason = '今天的计划先留到明天执行。';
     const h = harness();
     h.setSubmitResponse(body({ ok: true, receipt: { ok: true, reason, where: { spot_name: '半帆说书馆' } } }));
     await h.world.start(h.host);
@@ -586,11 +584,12 @@ describe('Fishbowl World', () => {
     const submit = h.world.tools().find((item) => item.name === 'fishbowltown_submit')!.handler;
     const result = await submit({ turn_id: 'ot_synthetic', answer: '{"action":"none"}' }, call);
     expect(result).toContain('交卷成功');
-    expect(result).toContain('操作回执：' + receipt);
+    expect(result).toContain('操作回执：已回报');
+    expect(result).toContain(reason);
     expect(result).toContain('地点：半帆说书馆');
     expect(result).not.toContain('操作回执：成功');
     expect(await h.invoke('overview', 'status', [])).toMatchObject({
-      recentTurns: [expect.objectContaining({ status: '已提交', receipt })],
+      recentTurns: [expect.objectContaining({ status: '已提交', receipt: '已回报' })],
     });
   });
 
@@ -645,7 +644,8 @@ describe('Fishbowl World', () => {
     await h.world.start(h.host);
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
     h.setSubmitResponse(body({ ok: true, code, text: `下一步按小镇进度核对开张资料。${CODE}`,
-      receipt: { ok: true, reason: '已收到申请', where: { place_id: 'L-1771', name: '手作巷' } } }));
+      receipt: { ok: true, state: code === 'OK' ? 'done' : undefined, reason: '已收到申请',
+        where: { place_id: 'L-1771', name: '手作巷' } } }));
     const result = await h.world.tools()[0].handler({ turn_id: 'ot_synthetic',
       answer: '{"action":"world","world":{"do":"open","lot":"L-1771"}}' }, call);
     expect(result).toContain(summary);

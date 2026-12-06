@@ -5,7 +5,7 @@ import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'c
 import { albumText, gameRecordText, historyTimestamp, roomGiftText, spendingText, townStatusText, visitDialogueText, visitsText, weekText } from './history.ts';
 import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, TOWN_REPORT_LABEL, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
 import { doorGameRun, isIslandScheduleTurn, parseTurn, shopProgramLimits, validateAnswer, type Proposal, type Turn } from './turn.ts';
-import { pause, receiptWaiting, record, retryWait, Town, TownError } from './town.ts';
+import { pause, record, retryWait, Town, TownError, townReceiptStatus } from './town.ts';
 
 const ID = 'fishbowltown';
 const OVERVIEW_PANEL = 'overview';
@@ -102,7 +102,7 @@ type RecentTurn = {
   doorChoicePending?: boolean;
   missedCount?: number;
   missedMoves?: string[];
-  receipt?: '成功' | '未成功' | '未执行' | '有未完成事项' | '等待结果' | '结果未确认';
+  receipt?: ReturnType<typeof townReceiptStatus>;
   summary?: string;
 };
 type Runtime = {
@@ -234,22 +234,11 @@ function operationReceipt(response: ObjectData): ObjectData | undefined {
   return { text: response.text, code: response.code, ...nested };
 }
 
-function receiptOutcome(receipt: ObjectData | undefined): NonNullable<RecentTurn['receipt']> {
-  if (receipt?.ok === false) return '未成功';
-  if (receipt?.ok !== true) return '结果未确认';
-  if (receiptWaiting(receipt)) return '等待结果';
-  if (typeof receipt.reason === 'string') {
-    if (/没收下|没找到|找不到|去不了|办不了|不收|不认|没办成|去掉了/u.test(receipt.reason)) return '有未完成事项';
-    if (/什么也没做/u.test(receipt.reason)) return '未执行';
-  }
-  return '成功';
-}
-
 function summarizeReceipt(response: ObjectData, api: Town, includeAccount = false): string | undefined {
   const receipt = operationReceipt(response);
   if (!receipt) return;
   const parts: string[] = [];
-  const outcome = receiptOutcome(receipt);
+  const outcome = townReceiptStatus(receipt);
   if (outcome === '等待结果') parts.push(receipt.code === 'quoted' ? '小镇已报价，等待确认' : '已受理，等待结果');
   else if (outcome !== '结果未确认') parts.push('操作回执：' + outcome);
   if (typeof receipt.code === 'string') parts.push('代码：' + receipt.code);
@@ -757,7 +746,7 @@ export class FishbowlWorld implements World {
           if (completed) {
             completed.completedAt = Date.now();
             completed.summary = summarizeRecentTurn(turn, result.answer);
-            completed.receipt = receiptPending ? '等待结果' : receiptOutcome(operation);
+            completed.receipt = receiptPending ? '等待结果' : townReceiptStatus(operation);
           }
           if (record(world)) this.scheduleDoorWake(run, world, operation);
           if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, agencyAnswer, autoWakeMode, autoWakeMinutes);
