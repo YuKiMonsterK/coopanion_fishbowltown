@@ -117,7 +117,8 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
         { kind: 'outcome', outcome: { text: '见面结束' } }],
     });
     if (route === 'isle/look') {
-      const request = JSON.parse(String(init?.body ?? '{}')) as { read?: { topic?: string } };
+      const request = JSON.parse(String(init?.body ?? '{}')) as { read?: { topic?: string; spot?: string } };
+      if (request.read?.topic === '样子' && request.read.spot === 'B-0348') return body({ ok: true, text: '楼的门面有木窗。' });
       if (request.read?.topic === '我的') return body({ text: '鲸币 993；饭票 ¥13.800；兑换所现在卖一枚鲸币 ¥0.0047（卖回饭票少10%）；身份 外来的鱼；在 环岛小火车边上（约16米）；住 民宿（加铺）（不收钱）；我的习惯：还没写；串门：去她家敲门，她在家就进屋' });
       return body({ text: '岛上有一间小店', items: ['小店'] });
     }
@@ -482,6 +483,23 @@ describe('Fishbowl World', () => {
     const request = h.requests.find((item) => item.url === BASE + 'isle/look')!;
     expect(request.init?.method).toBe('POST');
     expect(JSON.parse(String(request.init?.body))).toEqual({ read: { topic: '我的', page: 2 } });
+  });
+
+  it('requires and forwards spot for an appearance lookup', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    const tool = h.world.tools().find((item) => item.name === 'fishbowltown_look')!;
+    expect(tool.parameters).toMatchObject({ properties: { spot: { type: 'string' } } });
+    expect(await tool.handler({ topic: '样子' }, call)).toMatchObject({
+      failed: true, text: expect.stringContaining('需要 spot'),
+    });
+    expect(h.requests.some(({ url }) => url === BASE + 'isle/look')).toBe(false);
+    expect(await tool.handler({ topic: '样子', spot: 'B-0348' }, call))
+      .toMatchObject({ text: '楼的门面有木窗。' });
+    const look = h.requests.filter(({ url }) => url === BASE + 'isle/look');
+    expect(look).toHaveLength(1);
+    expect(look[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(look[0].init?.body))).toEqual({ read: { topic: '样子', spot: 'B-0348' } });
   });
 
   it('preserves the page named in the Town receipt', async () => {

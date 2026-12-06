@@ -36,12 +36,13 @@ export const SUBMIT: Omit<ToolDef, 'handler'> = {
   },
 };
 export const LOOK: Omit<ToolDef, 'handler'> = {
-  name: ID + '_look', description: '使用 isle/read 的 topic 及可选的 filter、verb 和 page 查询岛上信息。此工具只读，不会提交或更改自主决定回合的动作。',
+  name: ID + '_look', description: '只读查询岛上信息。查「样子」用 topic:"样子" 并填 spot（店号、地号、楼号或地名），「我的店」也可用 spot 选店。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
       topic: { type: 'string', minLength: 1, maxLength: 80 },
+      spot: { type: 'string', minLength: 1, maxLength: 60, description: '店号、地号、楼号或地名。查询「样子」时必须填写；「我的店」也可用。' },
       verb: { type: 'string', maxLength: 80 },
       filter: { type: 'string', maxLength: 80 },
       page: { type: 'integer', minimum: 1, maximum: 100 },
@@ -790,17 +791,24 @@ export class FishbowlWorld implements World {
 
   private async isleLook(run: Runtime | undefined, args: unknown, signal?: AbortSignal, timeout = 10_000) {
     if (!run || !record(args) || typeof args.topic !== 'string' || !args.topic.trim() || args.topic.length > 80
+      || (args.spot !== undefined && (typeof args.spot !== 'string' || !args.spot.trim() || args.spot.trim().length > 60))
       || (args.verb !== undefined && (typeof args.verb !== 'string' || args.verb.length > 80))
       || (args.filter !== undefined && (typeof args.filter !== 'string' || args.filter.length > 80))
       || (args.page !== undefined && (!Number.isInteger(args.page) || Number(args.page) < 1 || Number(args.page) > 100))) {
-      return { failed: true as const, text: '逛岛查询格式无效，请依 isle/read 文件提供 topic、可选筛选条件、verb 或 page。' };
+      return { failed: true as const, text: '逛岛查询格式无效，请检查 topic、spot、filter、verb 或 page。' };
+    }
+    const topic = args.topic.trim();
+    if (topic === '样子' && args.spot === undefined) {
+      return { failed: true as const, text: '查询「样子」需要 spot，请填小镇给的店号、地号、楼号或地名。' };
     }
     const now = Date.now();
     run.isleLookCalls = run.isleLookCalls.filter((at) => at > now - 3_600_000);
     if (run.isleLookCalls.length >= 30) return { failed: true as const, text: '逛岛查询已达每小时 30 次上限，稍后再试。' };
     run.isleLookCalls.push(now);
     try { await run.state.update((state) => ({ ...state, isleLookCalls: run.isleLookCalls })); } catch { /* limiter remains active in memory */ }
-    const query = Object.fromEntries(Object.entries(args).filter(([key]) => ['topic', 'verb', 'filter', 'page'].includes(key))) as ObjectData;
+    const query = Object.fromEntries(Object.entries(args).filter(([key]) => ['verb', 'filter', 'page'].includes(key))) as ObjectData;
+    query.topic = topic;
+    if (typeof args.spot === 'string') query.spot = args.spot.trim();
     try {
       const result = await run.api.request('isle/look', signal ? AbortSignal.any([run.stop.signal, signal]) : run.stop.signal, { read: query }, timeout);
       if (result.ok === false) return { failed: true as const, text: run.api.redact(String(result.text ?? result.reason ?? result.code ?? '小镇没有完成逛岛查询。')).slice(0, 800) };
