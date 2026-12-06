@@ -50,6 +50,7 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
   let sent = false;
   let nextPoll: ((response: Response) => void) | undefined;
   let submitResponse = body({ ok: true });
+  const wakeResponses: Response[] = [];
   let extraEvents: unknown[] = [];
   const transport = vi.fn<typeof fetch>(async (url, init) => {
     requests.push({ url: String(url), init });
@@ -126,12 +127,14 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       return body({ text: '岛上有一间小店', items: ['小店'] });
     }
     if (route.startsWith('turns/')) return submitResponse.clone();
+    if (route === 'agency') return wakeResponses.shift() ?? body({ ok: true });
     return body({ ok: true });
   });
   world = new FishbowlWorld(scratchDir, (code) => new Town(code, transport), secrets);
   return {
     world, host, push, requests, invoke: world.webUi().invoke!,
     setSubmitResponse: (value: Response) => { submitResponse = value; },
+    queueWakeResponses: (...values: Response[]) => { wakeResponses.push(...values); },
     deliverNextTurn: async (next: ReturnType<typeof turn>) => {
       await vi.waitFor(() => expect(nextPoll).toBeDefined());
       const resolve = nextPoll!;
@@ -783,6 +786,38 @@ describe('Fishbowl World', () => {
     expect(await h.invoke('overview', 'status', [])).toMatchObject({
       pendingPhoneEvents: 1, manualWakeStatus: '小镇已接受手动唤醒请求',
     });
+  });
+
+  it('honors the Town rate-limit delay and makes one manual wake retry', async () => {
+    const h = harness(turn('game'));
+    const limited = () => Response.json({ code: 'TOWN_RATE_LIMITED', retry_after: 0.01 }, {
+      status: 429, headers: { 'Retry-After': '120' },
+    });
+    h.queueWakeResponses(limited(), limited());
+    await h.world.start(h.host);
+    const wakeCalls = () => h.requests.filter(({ url }) => url === BASE + 'agency');
+    const pending = { message: '小镇限流，要求等 1 秒。扩展会自动再请一次。' };
+    expect(await h.invoke('overview', 'wake', [])).toEqual(pending);
+    expect(await h.invoke('overview', 'wake', [])).toEqual(pending);
+    expect(wakeCalls()).toHaveLength(1);
+    await vi.waitFor(async () => expect(await h.invoke('overview', 'status', [])).toMatchObject({
+      manualWakeStatus: '小镇暂时限制唤醒请求，要求等 1 秒。',
+    }), { timeout: 3500 });
+    expect(wakeCalls()).toHaveLength(2);
+    expect(await h.invoke('overview', 'wake', [])).toEqual({ message: '请等待手动唤醒冷却结束。' });
+  });
+
+  it('cancels a pending manual wake retry when the extension stops', async () => {
+    const h = harness(turn('game'));
+    h.queueWakeResponses(Response.json({ code: 'TOWN_RATE_LIMITED' }, {
+      status: 429, headers: { 'Retry-After': '75' },
+    }));
+    await h.world.start(h.host);
+    expect(await h.invoke('overview', 'wake', [])).toEqual({
+      message: '小镇限流，要求等 75 秒。扩展会自动再请一次。',
+    });
+    await h.world.stop();
+    expect(h.requests.filter(({ url }) => url === BASE + 'agency')).toHaveLength(1);
   });
 
   it('tracks delivery and receipt independently and acknowledges only phone events known at turn intake', async () => {

@@ -109,6 +109,7 @@ type Runtime = {
   wakeAt: number;
   phoneWakeAttemptAt: number;
   manualWakeStatus?: string;
+  manualWakeRetry?: Promise<void>;
   phoneWakeStatus?: string;
   lastAgencyAt?: number;
   nextWakeAt?: number;
@@ -399,7 +400,7 @@ export class FishbowlWorld implements World {
     this.status = '已停止';
     if (!run) return;
     run.stop.abort();
-    await Promise.allSettled(run.jobs);
+    await Promise.allSettled([...run.jobs, run.manualWakeRetry]);
   }
 
   webUi(): WorldWebUiDecl {
@@ -769,15 +770,40 @@ export class FishbowlWorld implements World {
   }
 
   private async wake(run: Runtime) {
+    if (run.manualWakeRetry) return { message: run.manualWakeStatus };
     if (run.wakeAt > Date.now()) return { message: '请等待手动唤醒冷却结束。' };
     const cooldown = Math.max(5, Math.min(60, Math.round(run.state.current.settings.manualWakeMinutes ?? 5))) * 60_000;
     run.wakeAt = Date.now() + cooldown;
     run.phoneWakeAttemptAt = Date.now();
+    return this.requestManualWake(run, cooldown, true);
+  }
+
+  private async requestManualWake(run: Runtime, cooldown: number, canRetry: boolean): Promise<{ message: string }> {
     try {
       const response = await run.api.request('agency', run.stop.signal, {}, 10_000);
       run.manualWakeStatus = response.ok === false ? '小镇未接受手动唤醒请求' : '小镇已接受手动唤醒请求';
       return { message: response.ok === false ? '小镇未接受唤醒请求。' : '已请小镇让她醒来。' };
-    } catch {
+    } catch (error) {
+      if (!run.stop.signal.aborted && error instanceof TownError && (error.status === 429 || error.code === 'TOWN_RATE_LIMITED')) {
+        const wait = error.retryAfterSeconds;
+        if (wait !== undefined) {
+          const delay = Math.ceil(wait * 1000) + 2_000;
+          if (delay <= 2_147_483_647) run.wakeAt = Math.max(run.wakeAt, Date.now() + delay);
+          if (canRetry && delay <= 2_147_483_647) {
+            run.manualWakeStatus = `小镇限流，要求等 ${Math.ceil(wait)} 秒。扩展会自动再请一次。`;
+            run.manualWakeRetry = pause(delay, run.stop.signal).then(async () => {
+              if (run.stop.signal.aborted) return;
+              run.wakeAt = Date.now() + cooldown;
+              run.phoneWakeAttemptAt = Date.now();
+              await this.requestManualWake(run, cooldown, false);
+            }).finally(() => { run.manualWakeRetry = undefined; });
+            return { message: run.manualWakeStatus };
+          }
+        }
+        run.manualWakeStatus = wait === undefined ? '小镇暂时限制唤醒请求。'
+          : `小镇暂时限制唤醒请求，要求等 ${Math.ceil(wait)} 秒。`;
+        return { message: run.manualWakeStatus };
+      }
       run.manualWakeStatus = '尚未确认手动唤醒请求';
       return { message: '未能确认唤醒，请稍后查看。' };
     }
@@ -787,7 +813,7 @@ export class FishbowlWorld implements World {
     const state = run.state.current;
     const count = state.pendingPhoneEvents ?? 0;
     const mode = state.settings.phoneNotifyMode ?? 'digest';
-    if (!count || mode === 'manual') return;
+    if (!count || mode === 'manual' || run.manualWakeRetry) return;
     const now = Date.now();
     if ([...run.turns.values()].some((turn) => turn.kind === 'agency' && !turn.closed
       && turn.deadline > now && turn.phoneThrough === state.phoneEventSequence)) return;
