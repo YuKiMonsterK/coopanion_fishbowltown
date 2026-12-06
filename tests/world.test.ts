@@ -279,16 +279,20 @@ describe('Fishbowl World', () => {
     expect(prompt).toContain('若目标是镇民，不要附加小手机 `meet`');
     expect(prompt).toContain('文字已送出、约见未建立');
     expect(prompt).toContain('不要重送文字');
-    expect(prompt).toContain('这里的 `meet.place` 必须用列出的英文代码');
-    expect(prompt).toContain('`world.do:"walk"` → `to` 完全不同');
-    expect(prompt).toContain('后者照岛上指南填中文地名或店名');
-    expect(prompt).toContain('需要多回合完成的移动或寻人行动');
-    expect(prompt).toContain('设置为 0（显示「由她依回合决定」）时，由你自行决定 `next_wake`');
-    expect(prompt).toContain('设置为非 0 分钟（显示「固定每 N 分钟」）时，这是主人指定的固定间隔，你不能更改');
-    expect(prompt).toContain('若目前设置显示「由她依回合决定」，这是主人选的 AI 自主模式');
-    expect(prompt).toContain('若目前设置显示「固定每 N 分钟」，N 是主人设置的固定间隔，AI 无权更动');
+    expect(prompt).toContain('`walk.to` 填地名或店名');
+    const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+    expect(readme).toContain('地点代码可选 `home`、`cafe`、`park`、`pier`、`square`、`bookstore`、`aquarium`');
+  });
+
+  it('keeps wake ownership and current-round game lookups in the short prompt', async () => {
+    const prompt = await readFile(new URL('../src/ENV_PROMPT.md', import.meta.url), 'utf8');
+    expect(prompt).toContain('设为 0 时自行决定普通自主回合的 `next_wake`');
+    expect(prompt).toContain('移动或寻人可依进度安排');
+    expect(prompt).toContain('普通自主回合一律用主人设的间隔，你不能更改');
+    expect(prompt).toContain('这些答案照当轮 hint 原样提交，小镇安排下次询问');
+    expect(prompt).toContain('带当前 `turn_id` 查「玩的」');
     expect(prompt).toContain('以小镇实际返回的当轮选项为准');
-    expect(prompt).toContain('不要空交 `door_step` 来问选项');
+    expect(prompt).toContain('空交 `door_step` 来问选项');
   });
 
   it('declares overview and settings as separate extension panels', () => {
