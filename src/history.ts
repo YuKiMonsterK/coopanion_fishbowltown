@@ -28,6 +28,45 @@ function textField(value: unknown, max = 160): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
 }
 
+export function gameRecordText(data: ObjectData): string | undefined {
+  const summary = textField(data.line, 600);
+  const recent = Array.isArray(data.recent) ? data.recent.filter(record).slice(0, 5).map((game) => {
+    const name = textField(game.game_zh) ?? textField(game.game);
+    const venue = textField(game.venue_name);
+    const outcome = textField(game.outcome_zh) ?? textField(game.outcome);
+    const points = typeof game.points === 'number' && Number.isFinite(game.points)
+      ? `积分 ${game.points > 0 ? '+' : ''}${game.points}` : undefined;
+    return [historyTimestamp(game.ended), name, venue, outcome, points].filter(Boolean).join(' · ');
+  }).filter(Boolean) : [];
+  const places = record(data.places) ? data.places : undefined;
+  const arcade = record(places?.arcade) ? places.arcade : undefined;
+  const pier = record(places?.pier) ? places.pier : undefined;
+  const social = record(data.social) ? data.social : undefined;
+  const counts = (source: ObjectData | undefined, labels: Record<string, string>) => Object.entries(labels)
+    .flatMap(([key, label]) => typeof source?.[key] === 'number' && Number.isFinite(source[key])
+      ? [`${label} ${source[key]}`] : []).join(' · ');
+  const arcadeCounts = counts(arcade, { plays: '游玩次数', tokens: '代币', plush: '毛绒奖品' });
+  const arcadeBest = record(arcade?.best) ? Object.values(arcade.best).filter(record).slice(0, 12).flatMap((entry) => {
+    const name = textField(entry.zh);
+    return name && typeof entry.score === 'number' && Number.isFinite(entry.score)
+      ? [`${name}最好 ${entry.score}${textField(entry.unit, 20) ?? ''}`] : [];
+  }) : [];
+  const pierCounts = counts(pier, { casts: '钓鱼次数', catches: '钓获', swims: '游泳次数' });
+  const socialCounts = counts(social, { friends: '朋友', visits_made: '串门', visits_received: '接待' });
+  if (!summary && !recent.length && !arcadeCounts && !arcadeBest.length && !pierCounts && !socialCounts
+    && !Array.isArray(data.recent)) return;
+  const asOf = historyTimestamp(data.as_of);
+  return [
+    asOf ? `小镇记录时间：${asOf}` : undefined,
+    summary,
+    ...(recent.length ? ['最近几局：', ...recent.map((entry) => '- ' + entry)]
+      : Array.isArray(data.recent) && !data.recent.length ? ['暂无近期牌局。'] : []),
+    ...(arcadeCounts || arcadeBest.length ? [`电玩城：${[arcadeCounts, ...arcadeBest].filter(Boolean).join(' · ')}`] : []),
+    pierCounts ? `码头：${pierCounts}` : undefined,
+    socialCounts ? `社交：${socialCounts}` : undefined,
+  ].filter(Boolean).join('\n') || undefined;
+}
+
 function yuan(value: unknown): string | undefined {
   if (typeof value !== 'number' && typeof value !== 'string') return;
   const match = String(value).trim().match(/^(-?)(\d+)(?:\.(\d+))?$/u);

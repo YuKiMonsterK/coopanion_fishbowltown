@@ -918,7 +918,7 @@ export function describeRecentAction(turn) {
   if (turn.kind === 'visit') return '在串门时回复了对方。';
   if (turn.kind === 'activity') return '在活动中回应了一句。';
   if (turn.kind === 'game') return '在牌桌送出了一步回应。';
-  if (turn.kind === 'jingyu') return '在鲸遇打招呼或回应了鱼友。';
+  if (turn.kind === 'jingyu') return '已提交鲸遇回合。';
   let value;
   try { value = JSON.parse(turn.answer ?? ''); } catch { return '已完成一次自主决定。'; }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return '已完成一次自主决定。';
