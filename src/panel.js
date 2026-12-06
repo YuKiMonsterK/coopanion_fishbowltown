@@ -190,7 +190,9 @@ function mountPanel(ctx, page) {
         idleCard.append(idleText, idleNote);
         const nextWakeCard = card('下次喚醒');
         const nextWakeText = document.createElement('p');
-        nextWakeCard.append(nextWakeText);
+        const nextWakeNote = document.createElement('p');
+        nextWakeNote.className = 'fb-muted';
+        nextWakeCard.append(nextWakeText, nextWakeNote);
         const balanceCard = card('餘額');
         balanceCard.classList.add('fb-feature');
         const balanceText = document.createElement('p');
@@ -322,8 +324,12 @@ function mountPanel(ctx, page) {
         wakeFields.append(autoGroup, manualGroup);
         const wakeInfo = document.createElement('p');
         wakeInfo.className = 'fb-muted';
-        wakeInfo.textContent = '喚醒設定只改變小鎮再次叫她的時間；不會改動回合內容或島上動作。';
-        wakeCard.append(wakeFields, wakeInfo);
+        wakeInfo.textContent = '自動喚醒設定變更後會自動保存，並從下一個成功的自主決定回合生效；已排定的下次喚醒不會倒改。手動喚醒冷卻只限制按鈕，不會改變她的自動喚醒時間。';
+        const wakeSaveStatus = document.createElement('p');
+        wakeSaveStatus.className = 'fb-muted';
+        wakeSaveStatus.setAttribute('role', 'status');
+        wakeSaveStatus.textContent = '自動喚醒設定變更後自動保存';
+        wakeCard.append(wakeFields, wakeInfo, wakeSaveStatus);
         const phoneCard = card('小手機通知');
         phoneCard.classList.add('fb-feature');
         const phoneFields = document.createElement('div');
@@ -426,7 +432,9 @@ function mountPanel(ctx, page) {
         let recentFingerprint = '';
         let settingsFingerprint = '';
         let settingsDirty = false;
+        let wakeSettingsDirty = false;
         let phoneSettingsDirty = false;
+        let wakeSaveTimer;
         let phoneSaveTimer;
         let accessCodeMessagePinned = false;
         let portraitObjectUrl;
@@ -572,6 +580,22 @@ function mountPanel(ctx, page) {
               nextWakeText.textContent = data.nextWakeAt
                 ? data.wakeInMs > 0 ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分鐘後` : '時間已到'
                 : '尚未排定';
+              const activeAutoMinutes = data.settings?.autoWakeMinutes;
+              const scheduledMinutes = data.nextWakeMinutes;
+              const currentMode = activeAutoMinutes == null ? 'ai' : 'fixed';
+              if (!data.nextWakeAt) {
+                nextWakeNote.textContent = '取得自主決定回合並成功交卷後，會顯示她安排的時間。';
+              } else if (data.nextWakeMode === 'ai' || data.nextWakeMode === 'fixed') {
+                nextWakeNote.textContent = data.nextWakeMode === 'ai'
+                  ? `這次由 AI 選擇 ${scheduledMinutes ?? '未知'} 分鐘後再醒。`
+                  : `這次由固定間隔 ${scheduledMinutes ?? '未知'} 分鐘排定。`;
+                if (data.nextWakeMode !== currentMode
+                  || (currentMode === 'fixed' && scheduledMinutes !== activeAutoMinutes)) {
+                  nextWakeNote.textContent += '目前設定已更改，下一個成功回合才生效；此倒數維持原排程。';
+                }
+              } else {
+                nextWakeNote.textContent = '這是既有排程；目前設定會在下一個成功回合生效。';
+              }
             }
             wake.disabled = data.status !== '已連線' || data.wakeAfter > 0;
             wake.textContent = data.wakeAfter > 0
@@ -590,7 +614,7 @@ function mountPanel(ctx, page) {
             }
             const settings = data.settings ?? {};
             const settingsKey = JSON.stringify(settings);
-            if (page === 'settings' && settingsKey !== settingsFingerprint && !settingsDirty && !phoneSettingsDirty && !settingsPage.contains(document.activeElement)) {
+            if (page === 'settings' && settingsKey !== settingsFingerprint && !settingsDirty && !wakeSettingsDirty && !phoneSettingsDirty && !settingsPage.contains(document.activeElement)) {
               settingsFingerprint = settingsKey;
               autoInput.value = settings.autoWakeMinutes == null ? '0' : String(settings.autoWakeMinutes);
               manualInput.value = String(settings.manualWakeMinutes ?? 5);
@@ -718,6 +742,43 @@ function mountPanel(ctx, page) {
           phoneSaveTimer = setTimeout(() => { void savePhoneSettings(); }, 500);
         }
 
+        function scheduleWakeSettingsSave() {
+          wakeSettingsDirty = true;
+          wakeSaveStatus.textContent = '變更已暫存，正在自動保存…';
+          clearTimeout(wakeSaveTimer);
+          wakeSaveTimer = setTimeout(() => { void saveWakeSettings(); }, 500);
+        }
+
+        async function saveWakeSettings() {
+          if (ctx.signal.aborted) return;
+          const autoRaw = autoInput.value.trim();
+          const autoValue = Number(autoRaw);
+          const manualValue = Number(manualInput.value);
+          const autoValid = autoRaw !== '' && Number.isInteger(autoValue) && (autoValue === 0 || (autoValue >= 5 && autoValue <= 480));
+          const manualValid = Number.isInteger(manualValue) && manualValue >= 5 && manualValue <= 60;
+          if (!autoValid || !manualValid) {
+            wakeSaveStatus.textContent = '自動間隔填 0 或 5–480；手動冷卻填 5–60 分鐘，修正後會自動保存。';
+            return;
+          }
+          if (busy) {
+            wakeSaveTimer = setTimeout(() => { void saveWakeSettings(); }, 500);
+            return;
+          }
+          wakeSaveStatus.textContent = '正在自動保存…';
+          const result = await call('saveSettings', [{
+            autoWakeMinutes: autoValue === 0 ? null : autoValue,
+            manualWakeMinutes: manualValue,
+          }]);
+          if (result?.ok) {
+            wakeSettingsDirty = false;
+            settingsFingerprint = JSON.stringify(result.settings);
+            wakeSaveStatus.textContent = '已保存；新的間隔在下一個成功回合生效。';
+          } else {
+            wakeSettingsDirty = true;
+            wakeSaveStatus.textContent = result?.message ?? '自動保存失敗，請稍後再改一次。';
+          }
+        }
+
         async function savePhoneSettings() {
           if (ctx.signal.aborted) return;
           const mode = phoneModeInput.value;
@@ -768,6 +829,7 @@ function mountPanel(ctx, page) {
         }, { signal: ctx.signal });
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
+          clearTimeout(wakeSaveTimer);
           clearTimeout(phoneSaveTimer);
           formStatus.textContent = '正在儲存…';
           const autoWakeMinutes = Number(autoInput.value) === 0 ? null : Number(autoInput.value);
@@ -778,14 +840,17 @@ function mountPanel(ctx, page) {
           }]);
           if (result?.ok) {
             settingsDirty = false;
+            wakeSettingsDirty = false;
             phoneSettingsDirty = false;
             settingsFingerprint = JSON.stringify(result.settings);
             phoneSaveStatus.textContent = '已自動保存';
+            wakeSaveStatus.textContent = '已保存；新的間隔在下一個成功回合生效。';
           }
           formStatus.textContent = result?.message ?? '設定未儲存。';
         }, { signal: ctx.signal });
         form.addEventListener('input', (event) => {
-          if (event.target !== phoneModeInput && event.target !== phoneDigestInput) settingsDirty = true;
+          if (event.target === autoInput || event.target === manualInput) scheduleWakeSettingsSave();
+          else if (event.target !== phoneModeInput && event.target !== phoneDigestInput) settingsDirty = true;
         }, { signal: ctx.signal });
         ctx.root.replaceChildren(style, root);
         void renderLocal();

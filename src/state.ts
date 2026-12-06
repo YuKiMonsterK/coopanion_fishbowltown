@@ -21,6 +21,8 @@ export type EventState = {
   isleLookCalls: number[];
   lastAgencyAt?: number;
   nextWakeAt?: number;
+  nextWakeMinutes?: number;
+  nextWakeMode?: 'ai' | 'fixed';
 };
 export function identifier(value: unknown): string | undefined {
   return typeof value === 'string' && /^[\w:-]{1,128}$/.test(value) ? value : undefined;
@@ -69,6 +71,9 @@ export class StateFile {
         : [],
       lastAgencyAt: typeof value.lastAgencyAt === 'number' && Number.isFinite(value.lastAgencyAt) ? value.lastAgencyAt : undefined,
       nextWakeAt: typeof value.nextWakeAt === 'number' && Number.isFinite(value.nextWakeAt) ? value.nextWakeAt : undefined,
+      nextWakeMinutes: Number.isInteger(value.nextWakeMinutes) && Number(value.nextWakeMinutes) >= 5 && Number(value.nextWakeMinutes) <= 480
+        ? Number(value.nextWakeMinutes) : undefined,
+      nextWakeMode: value.nextWakeMode === 'ai' || value.nextWakeMode === 'fixed' ? value.nextWakeMode : undefined,
       settings: record(value.settings) ? {
         autoWakeMinutes: value.settings.autoWakeMinutes === null || Number.isInteger(value.settings.autoWakeMinutes)
           ? value.settings.autoWakeMinutes as number | null : undefined,

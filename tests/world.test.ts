@@ -274,6 +274,11 @@ describe('Fishbowl World', () => {
       'fishbowltown.phoneNotifyMode': '即時喚醒',
       'fishbowltown.phoneDigestInterval': '12 分鐘',
     });
+    const aiMode = await h.invoke('settings', 'saveSettings', [{ autoWakeMinutes: null }]);
+    expect(aiMode).toMatchObject({ ok: true, settings: { autoWakeMinutes: null } });
+    const reloaded = new StateFile(scratchDir, CODE);
+    await reloaded.load();
+    expect(reloaded.current.settings.autoWakeMinutes).toBeNull();
     await vi.waitFor(() => expect(h.world.webUi().lamps?.[0].state).toBe('online'));
     expect(JSON.stringify(await h.invoke('overview', 'status', [])).toLowerCase()).not.toContain(CODE.toLowerCase());
   });
@@ -598,10 +603,48 @@ describe('Fishbowl World', () => {
     const status = await h.invoke('overview', 'status', []);
     expect(status).toMatchObject({
       lastAgencyAt: expect.any(Number), nextWakeAt: expect.any(Number), idleForMs: expect.any(Number), wakeInMs: expect.any(Number),
+      nextWakeMinutes: 30, nextWakeMode: 'ai',
       recentTurns: [{ summary: '選擇暫時休息，等待下一次喚醒。' }],
     });
     expect(JSON.stringify(status)).not.toContain('A rule');
     expect(JSON.stringify(status)).not.toContain('A scene');
+  });
+
+  it('uses the saved fixed interval for the next successful turn and records its source', async () => {
+    const saved = new StateFile(scratchDir, CODE);
+    await saved.load();
+    await saved.update((latest) => ({ ...latest, settings: { autoWakeMinutes: 45 } }));
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalled());
+    const submit = h.world.tools()[0].handler;
+    await submit({ turn_id: 'ot_synthetic', answer: '{"action":"none","next_wake":12}' }, call);
+    const status = await h.invoke('overview', 'status', []);
+    expect(status).toMatchObject({ nextWakeMinutes: 45, nextWakeMode: 'fixed' });
+    const posted = h.requests.find((item) => item.url.endsWith('/turns/ot_synthetic'))!;
+    expect(JSON.parse(JSON.parse(String(posted.init?.body)).answer).next_wake).toBe(45);
+  });
+
+  it('saves AI mode immediately but leaves an already scheduled wake intact', async () => {
+    const nextWakeAt = Date.now() + 43 * 60_000;
+    const saved = new StateFile(scratchDir, CODE);
+    await saved.load();
+    await saved.update((latest) => ({
+      ...latest,
+      lastAgencyAt: Date.now() - 17 * 60_000,
+      nextWakeAt,
+      nextWakeMinutes: 60,
+      nextWakeMode: 'fixed',
+      settings: { autoWakeMinutes: 60 },
+    }));
+    const h = harness();
+    await h.world.start(h.host);
+    await h.invoke('settings', 'saveSettings', [{ autoWakeMinutes: null }]);
+    const status = await h.invoke('overview', 'status', []);
+    expect(status).toMatchObject({
+      nextWakeAt, nextWakeMinutes: 60, nextWakeMode: 'fixed',
+      settings: { autoWakeMinutes: null },
+    });
   });
 
   it('does not impose a local allowlist on new agency actions or nested world fields', () => {

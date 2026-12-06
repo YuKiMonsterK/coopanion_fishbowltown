@@ -78,6 +78,8 @@ type Runtime = {
   phoneWakeAttemptAt: number;
   lastAgencyAt?: number;
   nextWakeAt?: number;
+  nextWakeMinutes?: number;
+  nextWakeMode?: 'ai' | 'fixed';
   isleLookCalls: number[];
   overview?: {
     updatedAt: number; portraitUpdatedAt: number; personalUpdatedAt: number; status: ObjectData;
@@ -290,6 +292,7 @@ export class FishbowlWorld implements World {
       recentTurns: [], stateReady: true, wakeAt: 0, status: '正在連線', eventStatus: '',
       phoneWakeAttemptAt: 0,
       lastAgencyAt: state.current.lastAgencyAt, nextWakeAt: state.current.nextWakeAt,
+      nextWakeMinutes: state.current.nextWakeMinutes, nextWakeMode: state.current.nextWakeMode,
       isleLookCalls: [...state.current.isleLookCalls],
     };
     this.running = run;
@@ -373,6 +376,8 @@ export class FishbowlWorld implements World {
           wakeAfter: Math.max(0, (run?.wakeAt ?? 0) - Date.now()),
           lastAgencyAt: run?.lastAgencyAt,
           nextWakeAt: run?.nextWakeAt,
+          nextWakeMinutes: run?.nextWakeMinutes,
+          nextWakeMode: run?.nextWakeMode,
           idleForMs: run?.lastAgencyAt ? Math.max(0, Date.now() - run.lastAgencyAt) : undefined,
           wakeInMs: run?.nextWakeAt ? Math.max(0, run.nextWakeAt - Date.now()) : undefined,
           settings: run?.state.current.settings ?? this.promptSettings,
@@ -479,7 +484,9 @@ export class FishbowlWorld implements World {
     if (typeof raw !== 'string' || Buffer.byteLength(raw) > 128_000) {
       return { failed: true as const, text: '答案無效或超過傳輸大小限制。' };
     }
-    const result = validateAnswer(turn, raw, run.state.current.settings.autoWakeMinutes, suppliedFields);
+    const autoWakeMinutes = run.state.current.settings.autoWakeMinutes;
+    const autoWakeMode: 'ai' | 'fixed' = autoWakeMinutes == null ? 'ai' : 'fixed';
+    const result = validateAnswer(turn, raw, autoWakeMinutes, suppliedFields);
     if ('error' in result) return { failed: true as const, text: result.error };
     turn.submitting = true;
     this.setRecentTurnStatus(run, turn.id, '處理中');
@@ -502,7 +509,7 @@ export class FishbowlWorld implements World {
           this.setRecentTurnStatus(run, turn.id, '已提交');
           const completed = run.recentTurns.find((item) => item.id === turn.id);
           if (completed) completed.summary = summarizeRecentTurn(turn, result.answer, run.api);
-          if (turn.kind === 'agency') await this.recordAgencyWake(run, result.answer);
+          if (turn.kind === 'agency') await this.recordAgencyWake(run, result.answer, autoWakeMode, autoWakeMinutes);
           if (!result.proposal) {
             const receipt = summarizeReceipt(response, run.api);
             const lead = turn.kind === 'activity' || turn.kind === 'visit'
@@ -619,18 +626,24 @@ export class FishbowlWorld implements World {
     await run.state.update((state) => ({ ...state, pendingPhoneEvents: 0, phonePendingSince: undefined }));
   }
 
-  private async recordAgencyWake(run: Runtime, answer: string): Promise<void> {
-    let minutes = 120;
+  private async recordAgencyWake(run: Runtime, answer: string, mode: 'ai' | 'fixed', fixedMinutes?: number | null): Promise<void> {
+    let minutes = mode === 'fixed' && fixedMinutes != null
+      ? Math.max(5, Math.min(480, Math.round(fixedMinutes))) : 120;
     try {
       const parsed: unknown = JSON.parse(answer);
-      if (record(parsed) && typeof parsed.next_wake === 'number' && Number.isFinite(parsed.next_wake)) {
+      if (mode === 'ai' && record(parsed) && typeof parsed.next_wake === 'number' && Number.isFinite(parsed.next_wake)) {
         minutes = Math.max(5, Math.min(480, Math.round(parsed.next_wake)));
       }
     } catch { /* validated agency answers are JSON */ }
     const at = Date.now();
     run.lastAgencyAt = at;
+    run.nextWakeMinutes = minutes;
+    run.nextWakeMode = mode;
     run.nextWakeAt = at + minutes * 60_000;
-    try { await run.state.update((state) => ({ ...state, lastAgencyAt: at, nextWakeAt: run.nextWakeAt })); }
+    try { await run.state.update((state) => ({
+      ...state, lastAgencyAt: at, nextWakeAt: run.nextWakeAt,
+      nextWakeMinutes: minutes, nextWakeMode: mode,
+    })); }
     catch { /* town accepted the turn; keep the schedule in memory if local storage fails */ }
   }
 
