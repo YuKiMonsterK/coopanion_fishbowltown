@@ -135,16 +135,18 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
     return body({ ok: true });
   });
   world = new FishbowlWorld(scratchDir, (code) => new Town(code, transport), secrets);
+  const deliverPollResponse = async (response: Response) => {
+    await vi.waitFor(() => expect(nextPoll).toBeDefined());
+    const resolve = nextPoll!;
+    nextPoll = undefined;
+    resolve(response);
+  };
   return {
     world, host, push, requests, invoke: world.webUi().invoke!,
     setSubmitResponse: (value: Response) => { submitResponse = value; },
     queueWakeResponses: (...values: Response[]) => { wakeResponses.push(...values); },
-    deliverNextTurn: async (next: ReturnType<typeof turn>) => {
-      await vi.waitFor(() => expect(nextPoll).toBeDefined());
-      const resolve = nextPoll!;
-      nextPoll = undefined;
-      resolve(body({ turns: [next] }));
-    },
+    deliverPollResponse,
+    deliverNextTurn: (next: ReturnType<typeof turn>) => deliverPollResponse(body({ turns: [next] })),
     setEvents: (events: unknown[]) => { extraEvents = events; },
   };
 }
@@ -747,9 +749,42 @@ describe('Fishbowl World', () => {
     await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
     const [event, options] = h.push.mock.calls[0];
     expect(options).toEqual({ trigger });
-    expect(String(await event.render()).includes('小镇标记门后比赛轮到你')).toBe(competitionWake);
+    expect(String(await event.render()).includes('门后比赛轮到你')).toBe(competitionWake);
     expect(await h.invoke('overview', 'status', [])).toMatchObject({ recentTurns: [{ competitionWake }] });
     expect(h.requests.some(({ url }) => url === BASE + 'agency')).toBe(false);
+  });
+
+  it.each([
+    { reasons: ['pulled'], state: 'live', source: '唤醒请求', trigger: 'preempt' },
+    { reasons: ['wake'], state: 'live', source: '自动排程', trigger: 'preempt' },
+    { reasons: ['wake'], state: 'done', source: '自动排程', trigger: 'flush' },
+  ])('prioritizes a live door game in the Town material without inferring the wake source: $reasons $state', async ({ reasons, state, source, trigger }) => {
+    const value = turn();
+    Object.assign(value.packet, { reasons });
+    value.packet.messages[1].content = '【你的岛上情况】\n' + JSON.stringify({ 主题镇: {
+      等你回: [`轮到你：{"run": "G0123456789", "spot": "s_synthetic", "status": "${state}", "players": ["例子…`],
+      变了: ['比赛记录'],
+    } });
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    expect(h.push.mock.calls[0][1]).toEqual({ trigger });
+    expect(await h.invoke('overview', 'status', [])).toMatchObject({
+      recentTurns: [{ competitionWake: state === 'live', wakeSource: source }],
+    });
+    expect(h.requests.some(({ url }) => url === BASE + 'agency')).toBe(false);
+  });
+
+  it('starts with the official short poll and reports an outstanding Town long poll', async () => {
+    const h = harness();
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.requests.filter(({ url }) => url.includes('/turns?'))).toHaveLength(2));
+    expect(h.requests.filter(({ url }) => url.includes('/turns?')).map(({ url }) => new URL(url).searchParams.get('wait')))
+      .toEqual(['1', '25']);
+    await h.deliverPollResponse(Response.json({ code: 'TOWN_OUTSIDE_POLL_OPEN' }, { status: 409 }));
+    await vi.waitFor(async () => expect(await h.invoke('overview', 'status', [])).toMatchObject({
+      status: '小镇尚未释放上一条长轮询，稍后重试',
+    }));
   });
 
   it('receives and prioritizes build turns requested by the Town poll', async () => {

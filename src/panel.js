@@ -559,7 +559,7 @@ function mountPanel(ctx, page) {
             summary.textContent = typeof turn.summary === 'string' ? turn.summary : describeRecentAction(turn);
             entry.append(head, summary);
             const details = [
-              turn.competitionWake ? '小镇比赛通知：轮到你' : undefined,
+              turn.competitionWake ? '门后比赛：轮到你' : undefined,
               turn.wakeSource,
               Number.isFinite(turn.deliveredAt) ? '已投递到主聊天'
                 : timing.status === '已逾期' && !turn.completedAt ? '未收到主聊天投递确认' : undefined,

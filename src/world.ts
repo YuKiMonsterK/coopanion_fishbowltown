@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
 import { albumText, gameRecordText, historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
 import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
-import { isIslandScheduleTurn, parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
+import { hasDoorGamePrompt, isIslandScheduleTurn, parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
 
 const ID = 'fishbowltown';
@@ -87,7 +87,7 @@ type RecentTurn = {
   completedAt?: number;
   status: '待投递' | '待回答' | '处理中' | '已提交' | '已逾期' | '已关闭' | '提交失败' | '已丢弃';
   deliveredAt?: number;
-  wakeSource?: '自动排程' | '唤醒请求';
+  wakeSource?: string;
   competitionWake?: boolean;
   missedCount?: number;
   missedMoves?: string[];
@@ -549,7 +549,8 @@ export class FishbowlWorld implements World {
       for (const [id, item] of run.proposals) if (item.expiresAt <= Date.now()) run.proposals.delete(id);
       try {
         const jingyuPerDay = run.state.current.settings.jingyuPerDay ?? 10;
-        const page = await run.api.request(`turns?wait=25&kinds=activity,build,jingyu:${jingyuPerDay}`, signal);
+        const wait = run.status === '已连接' ? 25 : 1;
+        const page = await run.api.request(`turns?wait=${wait}&kinds=activity,build,jingyu:${jingyuPerDay}`, signal);
         if (signal.aborted) return;
         if (!Array.isArray(page.turns)) throw new TownError(0, 'INVALID_TURNS', 3_000);
         limited = 0;
@@ -566,14 +567,16 @@ export class FishbowlWorld implements World {
             : '';
           const deliveryKey = randomUUID();
           const reasons = Array.isArray(turn.packet.reasons) ? turn.packet.reasons : [];
-          const competitionWake = turn.kind === 'agency' && reasons.includes('door');
+          const doorWake = turn.kind === 'agency' && reasons.includes('door');
+          const competitionWake = doorWake || hasDoorGamePrompt(turn);
           const urgent = competitionWake || turn.kind === 'game' || turn.kind === 'build';
           const rulesVersion = turn.kind === 'agency' && record(turn.packet.isle) && typeof turn.packet.isle.static === 'string'
             && /^[a-f0-9]{6,64}$/iu.test(turn.packet.isle.static) ? turn.packet.isle.static : undefined;
           const rules = rulesVersion && turn.deadline - Date.now() > 4_000
             ? this.isleRulesFor(run, rulesVersion) : undefined;
-          const wakeSource = turn.kind !== 'agency' ? undefined
-            : reasons.includes('pulled') ? '唤醒请求' : reasons.includes('wake') ? '自动排程' : undefined;
+          const wakeSource = turn.kind === 'agency' ? [
+            doorWake && '小镇比赛唤醒', reasons.includes('pulled') && '唤醒请求', reasons.includes('wake') && '自动排程',
+          ].filter(Boolean).join('／') || undefined : undefined;
           const missed = Array.isArray(turn.packet.missed) ? turn.packet.missed : undefined;
           run.turns.set(turn.id, { ...turn, phoneThrough });
           run.recentTurns.unshift({
@@ -589,7 +592,7 @@ export class FishbowlWorld implements World {
               : (turn.kind === 'game'
                 ? '鱼缸岛即时游戏。读本步 hint 和回合内的合法选项；需要 ID 时请照抄，勿猜。按期限立即用 fishbowltown_submit 回答。\n'
                 : competitionWake
-                  ? '小镇标记门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
+                  ? '门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
                   : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n')
                 + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content
                 + (turn.kind === 'agency' ? isleToolHint(guide + '\n' + content, true) : '');
@@ -613,10 +616,11 @@ export class FishbowlWorld implements World {
         if (!page.turns.length) await pause(700, signal);
       } catch (error) {
         if (signal.aborted) return;
-        run.status = error instanceof TownError && error.status === 401
-          ? '接入码遭拒' : '连接中断，稍后重试';
+        const pollOpen = error instanceof TownError && error.code === 'TOWN_OUTSIDE_POLL_OPEN';
+        run.status = pollOpen ? '小镇尚未释放上一条长轮询，稍后重试'
+          : error instanceof TownError && error.status === 401 ? '接入码遭拒' : '连接中断，稍后重试';
         limited = error instanceof TownError && error.status === 429 ? limited + 1 : 0;
-        await pause(retryWait(error, limited), signal);
+        await pause(pollOpen ? 10_000 : retryWait(error, limited), signal);
       }
     }
   }

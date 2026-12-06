@@ -38,6 +38,26 @@ export function isIslandScheduleTurn(turn: Turn): boolean {
     && (isle.ask.type === 'plan' || isle.ask.type === 'wake');
 }
 
+export function hasDoorGamePrompt(turn: Turn): boolean {
+  if (turn.kind !== 'agency' || !Array.isArray(turn.packet.messages)) return false;
+  for (const message of turn.packet.messages) {
+    if (!record(message) || message.role !== 'user' || typeof message.content !== 'string') continue;
+    for (const line of message.content.split(/\r?\n/u)) {
+      if (!line.includes('"等你回"')) continue;
+      let material: unknown;
+      try { material = JSON.parse(line); } catch { continue; }
+      if (!record(material)) continue;
+      const town = record(material['主题镇']) ? material['主题镇'] : material;
+      const pending = town['等你回'];
+      if (Array.isArray(pending) && pending.some((item) => typeof item === 'string'
+        && /^[轮輪]到你\s*[:：]\s*\{\s*"run"\s*:\s*"G[\da-f]+"[^\r\n]*?"status"\s*:\s*"live"/iu.test(item))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function hintedAnswerFields(turn: Turn): Set<string> {
   const hint = typeof turn.reply.hint === 'string' ? turn.reply.hint : '';
   const fields = new Set<string>();
