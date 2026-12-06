@@ -1,23 +1,23 @@
-const KIND_NAMES = { agency: '自主決定', game: '牌桌', visit: '串門', activity: '活動', jingyu: '鯨遇' };
+const KIND_NAMES = { agency: '自主决定', game: '牌桌', visit: '串门', activity: '活动', jingyu: '鲸遇' };
 const ACTION_NAMES = {
-  signup: '報名遊戲', buy: '購買', sell: '出售', plant: '種植', sow: '播種', seed: '購買種子',
-  harvest: '收成', farm: '農作', open: '開啟店鋪', shop: '店鋪操作', open_shop: '開店',
-  stock: '補貨', restock: '補貨', price: '設定價格', list: '上架商品', unlist: '下架商品',
-  claim: '圈地', land: '土地操作', lot: '地塊操作', bid: '出價', rent: '租地', lease: '承租',
-  takeover: '接手地塊', fx_buy: '兌換鯨幣', fx_sell: '兌回帳戶餘額', fx_cancel: '取消兌換',
-  visit: '島上串門', meet: '島上見面', table: '加入牌桌', arcade: '遊樂場操作', make: '島上製作／農作',
-  sprite_set: '申請繪製整套立繪', sprite_tall: '調整立繪身高', sprite_wear: '更換立繪服裝',
-  walk: '前往島上地點', look: '查看島上資訊', act: '在店內進行活動', live: '安排島上住所',
-  door: '參加店內遊戲', craft_start: '開始製作物品', build: '提出建築構想', sign_up: '報名島上活動',
+  signup: '报名游戏', buy: '购买', sell: '出售', plant: '种植', sow: '播种', seed: '购买种子',
+  harvest: '收成', farm: '农作', open: '开启店铺', shop: '店铺操作', open_shop: '开店',
+  stock: '补货', restock: '补货', price: '设置价格', list: '上架商品', unlist: '下架商品',
+  claim: '圈地', land: '土地操作', lot: '地块操作', bid: '出价', rent: '租地', lease: '承租',
+  takeover: '接手地块', fx_buy: '兑换鲸币', fx_sell: '兑回账户余额', fx_cancel: '取消兑换',
+  visit: '岛上串门', meet: '岛上见面', table: '加入牌桌', arcade: '游乐场操作', make: '岛上制作／农作',
+  sprite_set: '申请绘制整套立绘', sprite_tall: '调整立绘身高', sprite_wear: '更换立绘服装',
+  walk: '前往岛上地点', look: '查看岛上信息', act: '在店内进行活动', live: '安排岛上住所',
+  door: '参加店内游戏', craft_start: '开始制作物品', build: '提出建筑构想', sign_up: '报名岛上活动',
 };
 const PARAM_NAMES = {
-  do: '操作', spot: '店鋪編號', good: '物品', n: '數量', quantity: '數量', item: '物品',
-  yuan: '金額（元）', coin: '鯨幣', amount: '金額', lot: '地塊', lot_id: '地塊編號',
-  target: '對象', fish_id: '魚號', game: '遊戲', venue_id: '桌位編號', activity_id: '活動編號',
-  activity: '活動', run_id: '農作編號', item_id: '物品編號', place: '地點', intent: '串門原因',
-  price: '價格', bid: '出價', currency: '幣種', machine: '機台', tries: '次數', prize: '獎品', to: '對象', name: '名稱',
+  do: '操作', spot: '店铺编号', good: '物品', n: '数量', quantity: '数量', item: '物品',
+  yuan: '金额（元）', coin: '鲸币', amount: '金额', lot: '地块', lot_id: '地块编号',
+  target: '对象', fish_id: '鱼号', game: '游戏', venue_id: '桌位编号', activity_id: '活动编号',
+  activity: '活动', run_id: '农作编号', item_id: '物品编号', place: '地点', intent: '串门原因',
+  price: '价格', bid: '出价', currency: '币种', machine: '机台', tries: '次数', prize: '奖品', to: '对象', name: '名称',
 };
-const GAME_NAMES = { ddz: '斗地主', mahjong: '麻將', werewolf: '狼人殺' };
+const GAME_NAMES = { ddz: '斗地主', mahjong: '麻将', werewolf: '狼人杀' };
 
 export default {
   panels: {
@@ -137,15 +137,15 @@ function mountPanel(ctx, page) {
         const header = document.createElement('header');
         const title = document.createElement('div');
         const h1 = document.createElement('h1');
-        h1.textContent = page === 'overview' ? '魚缸島總覽' : page === 'settings' ? '魚缸島設定' : '島上資料';
+        h1.textContent = page === 'overview' ? '鱼缸岛总览' : page === 'settings' ? '鱼缸岛设置' : '岛上资料';
         const connection = document.createElement('p');
         connection.className = 'fb-muted fb-subtitle';
-        connection.textContent = page === 'overview' ? '查看連線、待確認事項與帳務'
-          : page === 'settings' ? '調整喚醒方式與回合偏好' : '整理她在魚缸島上的近況';
+        connection.textContent = page === 'overview' ? '查看连接、待确认事项与账务'
+          : page === 'settings' ? '调整唤醒方式与回合偏好' : '整理她在鱼缸岛上的近况';
         title.append(h1, connection);
         const wake = document.createElement('button');
         wake.type = 'button';
-        wake.textContent = '手動喚醒';
+        wake.textContent = '手动唤醒';
         header.append(title, wake);
 
         const feedback = document.createElement('p');
@@ -154,15 +154,15 @@ function mountPanel(ctx, page) {
         const overviewPage = document.createElement('section');
         const overviewGrid = document.createElement('div');
         overviewGrid.className = 'fb-grid';
-        const accessCard = card('接入碼');
+        const accessCard = card('接入码');
         accessCard.classList.add('fb-access');
         const accessCode = document.createElement('input');
         accessCode.type = 'password';
         accessCode.autocomplete = 'off';
         accessCode.spellcheck = false;
         accessCode.maxLength = 256;
-        accessCode.placeholder = '輸入 fbo_ 開頭的接入碼';
-        accessCode.setAttribute('aria-label', '魚缸接入碼');
+        accessCode.placeholder = '输入 fbo_ 开头的接入码';
+        accessCode.setAttribute('aria-label', '鱼缸接入码');
         const accessCodeStatus = document.createElement('p');
         accessCodeStatus.className = 'fb-muted';
         accessCodeStatus.setAttribute('role', 'status');
@@ -170,39 +170,39 @@ function mountPanel(ctx, page) {
         const accessDetails = document.createElement('details');
         accessDetails.className = 'fb-help-details';
         const accessSummary = document.createElement('summary');
-        accessSummary.textContent = '接入碼設定說明';
+        accessSummary.textContent = '接入码设置说明';
         const accessHelp = document.createElement('p');
         accessHelp.className = 'fb-muted fb-help';
-        accessHelp.textContent = '貼上以 fbo_ 開頭的接入碼，欄位會以星號遮罩。離開欄位後自動保存；保存成功會清空欄位並顯示「已填入」，然後重新連線。接入碼不會顯示在提示詞或一般設定中。';
+        accessHelp.textContent = '贴上以 fbo_ 开头的接入码，字段会以星号遮罩。离开字段后自动保存；保存成功会清空字段并显示「已填入」，然后重新连接。接入码不会显示在提示词或一般设置中。';
         accessDetails.append(accessSummary, accessHelp);
         accessCard.append(accessCode, accessCodeStatus, accessDetails);
-        const statusCard = card('連線狀態');
+        const statusCard = card('连接状态');
         const statusText = document.createElement('p');
         statusText.className = 'fb-connection';
         const refreshed = document.createElement('p');
         refreshed.className = 'fb-muted';
         statusCard.append(statusText, refreshed);
-        const idleCard = card('自主決定閒置時間');
+        const idleCard = card('自主决定闲置时间');
         const idleText = document.createElement('p');
         const idleNote = document.createElement('p');
         idleNote.className = 'fb-muted';
-        idleNote.textContent = '從最近一次自主決定回合成功交卷時計算。';
+        idleNote.textContent = '从最近一次自主决定回合成功交卷时计算。';
         idleCard.append(idleText, idleNote);
-        const nextWakeCard = card('下次喚醒');
+        const nextWakeCard = card('下次唤醒');
         const nextWakeText = document.createElement('p');
         nextWakeCard.append(nextWakeText);
-        const balanceCard = card('餘額');
+        const balanceCard = card('余额');
         balanceCard.classList.add('fb-feature');
         const balanceText = document.createElement('p');
         const balanceNote = document.createElement('p');
         balanceNote.className = 'fb-muted';
         balanceCard.append(balanceText, balanceNote);
-        const ghostCard = card('今日代寫費');
+        const ghostCard = card('今日代写费');
         const ghostText = document.createElement('p');
         const ghostNote = document.createElement('p');
         ghostNote.className = 'fb-muted';
         ghostCard.append(ghostText, ghostNote);
-        const pendingCard = card('待確認事項');
+        const pendingCard = card('待确认事项');
         pendingCard.classList.add('fb-wide', 'fb-pending-card');
         pendingCard.dataset.state = 'checking';
         const pendingHeading = pendingCard.querySelector('h2');
@@ -213,18 +213,18 @@ function mountPanel(ctx, page) {
         pendingLamp.className = 'fb-lamp';
         pendingLamp.setAttribute('aria-hidden', 'true');
         const pendingLabel = document.createElement('span');
-        pendingLabel.textContent = '待確認事項';
+        pendingLabel.textContent = '待确认事项';
         pendingTitle.append(pendingLamp, pendingLabel);
         const pendingCount = document.createElement('span');
         pendingCount.className = 'fb-pending-count';
-        pendingCount.textContent = '正在確認…';
+        pendingCount.textContent = '正在确认…';
         pendingCount.setAttribute('aria-live', 'polite');
         pendingHeading.className = 'fb-pending-heading';
         pendingHeading.append(pendingTitle, pendingCount);
         const pendingList = document.createElement('div');
         pendingList.className = 'fb-list fb-pending-list';
         pendingCard.append(pendingList);
-        const phoneUnreadCard = card('小手機未讀');
+        const phoneUnreadCard = card('小手机未读');
         phoneUnreadCard.classList.add('fb-phone-card');
         phoneUnreadCard.dataset.state = 'clear';
         const phoneCountText = document.createElement('p');
@@ -245,7 +245,7 @@ function mountPanel(ctx, page) {
         const islePage = document.createElement('section');
         const isleGrid = document.createElement('div');
         isleGrid.className = 'fb-grid';
-        const isleCard = card('島上資料');
+        const isleCard = card('岛上资料');
         isleCard.classList.add('fb-wide', 'fb-isle-data');
         const isleContent = document.createElement('div');
         isleContent.className = 'fb-isle-content';
@@ -253,7 +253,7 @@ function mountPanel(ctx, page) {
         islePortrait.className = 'fb-isle-portrait';
         const portraitEmpty = document.createElement('p');
         portraitEmpty.className = 'fb-isle-no-portrait';
-        portraitEmpty.textContent = '魚缸目前沒有提供可顯示的整套立繪。';
+        portraitEmpty.textContent = '鱼缸目前没有提供可显示的整套立绘。';
         islePortrait.append(portraitEmpty);
         const isleInfo = document.createElement('div');
         isleInfo.className = 'fb-isle-info';
@@ -265,7 +265,7 @@ function mountPanel(ctx, page) {
         personalGrid.className = 'fb-personal-grid';
         const personalEmpty = document.createElement('p');
         personalEmpty.className = 'fb-muted';
-        personalEmpty.textContent = '魚缸目前沒有提供這些個人資料。';
+        personalEmpty.textContent = '鱼缸目前没有提供这些个人资料。';
         personalGrid.append(personalEmpty);
         isleInfo.append(isleStatus, isleUpdated, personalGrid);
         isleContent.append(islePortrait, isleInfo);
@@ -277,12 +277,12 @@ function mountPanel(ctx, page) {
         const settingsGrid = document.createElement('form');
         settingsGrid.className = 'fb-grid';
         const form = settingsGrid;
-        const wakeCard = card('喚醒節奏');
+        const wakeCard = card('唤醒节奏');
         wakeCard.classList.add('fb-feature');
         const wakeFields = document.createElement('div');
         wakeFields.className = 'fb-settings-fields';
         const autoLabel = document.createElement('label');
-        autoLabel.textContent = '自動喚醒間隔（分鐘）';
+        autoLabel.textContent = '自动唤醒间隔（分钟）';
         const autoInput = document.createElement('input');
         autoInput.type = 'number';
         autoInput.min = '0';
@@ -293,15 +293,15 @@ function mountPanel(ctx, page) {
         autoInput.addEventListener('input', () => {
           const value = Number(autoInput.value);
           autoInput.setCustomValidity(autoInput.value && value > 0 && value < 5
-            ? '請填 0（由她決定）或 5 到 480 分鐘。'
+            ? '请填 0（由她决定）或 5 到 480 分钟。'
             : '');
         });
         autoLabel.append(autoInput);
         const autoInfo = document.createElement('p');
         autoInfo.className = 'fb-muted';
-        autoInfo.textContent = '填 0 由她依回合決定；填 5–480 會固定間隔。';
+        autoInfo.textContent = '填 0 由她依回合决定；填 5–480 会固定间隔。';
         const manualLabel = document.createElement('label');
-        manualLabel.textContent = '手動喚醒冷卻（分鐘）';
+        manualLabel.textContent = '手动唤醒冷却（分钟）';
         const manualInput = document.createElement('input');
         manualInput.type = 'number';
         manualInput.min = '5';
@@ -312,7 +312,7 @@ function mountPanel(ctx, page) {
         manualLabel.append(manualInput);
         const manualInfo = document.createElement('p');
         manualInfo.className = 'fb-muted';
-        manualInfo.textContent = '控制面板手動喚醒按鈕的冷卻時間，範圍 5–60 分鐘。';
+        manualInfo.textContent = '控制面板手动唤醒按钮的冷却时间，范围 5–60 分钟。';
         const autoGroup = document.createElement('div');
         autoGroup.className = 'fb-setting-field';
         autoGroup.append(autoLabel, autoInfo);
@@ -322,23 +322,23 @@ function mountPanel(ctx, page) {
         wakeFields.append(autoGroup, manualGroup);
         const wakeInfo = document.createElement('p');
         wakeInfo.className = 'fb-muted';
-        wakeInfo.textContent = '自動喚醒設定變更後會自動保存，並從下一個成功的自主決定回合生效；已排定的下次喚醒不會倒改。手動喚醒冷卻只限制按鈕，不會改變她的自動喚醒時間。';
+        wakeInfo.textContent = '自动唤醒设置变更后会自动保存，并从下一个成功的自主决定回合生效；已排定的下次唤醒不会倒改。手动唤醒冷却只限制按钮，不会改变她的自动唤醒时间。';
         const wakeSaveStatus = document.createElement('p');
         wakeSaveStatus.className = 'fb-muted';
         wakeSaveStatus.setAttribute('role', 'status');
-        wakeSaveStatus.textContent = '自動喚醒設定變更後自動保存';
+        wakeSaveStatus.textContent = '自动唤醒设置变更后自动保存';
         wakeCard.append(wakeFields, wakeInfo, wakeSaveStatus);
-        const phoneCard = card('小手機通知');
+        const phoneCard = card('小手机通知');
         phoneCard.classList.add('fb-feature');
         const phoneFields = document.createElement('div');
         phoneFields.className = 'fb-settings-fields';
         const phoneGroup = document.createElement('div');
         phoneGroup.className = 'fb-setting-field';
         const phoneModeLabel = document.createElement('label');
-        phoneModeLabel.textContent = '來訊喚醒模式';
+        phoneModeLabel.textContent = '消息唤醒模式';
         const phoneModeInput = document.createElement('select');
         phoneModeInput.value = 'digest';
-        for (const [value, text] of [['realtime', '即時'], ['digest', '摘要'], ['manual', '手動']]) {
+        for (const [value, text] of [['realtime', '实时'], ['digest', '摘要'], ['manual', '手动']]) {
           const option = document.createElement('option');
           option.value = value;
           option.textContent = text;
@@ -347,12 +347,12 @@ function mountPanel(ctx, page) {
         phoneModeLabel.append(phoneModeInput);
         const phoneModeInfo = document.createElement('p');
         phoneModeInfo.className = 'fb-muted';
-        phoneModeInfo.textContent = '即時：收到來訊後立即請求喚醒（小鎮每分鐘最多一次）；摘要：合併訊息後定時叫醒；手動：只累計待處理數，按手動喚醒後再看。鯨遇仍依小鎮提供的回合時限處理。';
+        phoneModeInfo.textContent = '实时：收到消息后立即请求唤醒（小镇每分钟最多一次）；摘要：合并消息后定时叫醒；手动：只累计待处理数，按手动唤醒后再看。鲸遇仍依小镇提供的回合时限处理。';
         phoneGroup.append(phoneModeLabel, phoneModeInfo);
         const phoneDigestGroup = document.createElement('div');
         phoneDigestGroup.className = 'fb-setting-field';
         const phoneDigestLabel = document.createElement('label');
-        phoneDigestLabel.textContent = '摘要喚醒間隔（分鐘）';
+        phoneDigestLabel.textContent = '摘要唤醒间隔（分钟）';
         const phoneDigestInput = document.createElement('input');
         phoneDigestInput.type = 'number';
         phoneDigestInput.min = '1';
@@ -366,7 +366,7 @@ function mountPanel(ctx, page) {
         const phoneSaveStatus = document.createElement('p');
         phoneSaveStatus.className = 'fb-muted';
         phoneSaveStatus.setAttribute('role', 'status');
-        phoneSaveStatus.textContent = '變更後自動保存';
+        phoneSaveStatus.textContent = '变更后自动保存';
         phoneFields.append(phoneGroup, phoneDigestGroup);
         phoneCard.append(phoneFields, phoneSaveStatus);
         phoneModeInput.addEventListener('change', () => {
@@ -376,10 +376,10 @@ function mountPanel(ctx, page) {
         });
         phoneDigestInput.addEventListener('input', schedulePhoneSettingsSave);
         phoneDigestInput.addEventListener('change', schedulePhoneSettingsSave);
-        const socialCard = card('鯨遇查看');
+        const socialCard = card('鲸遇查看');
         socialCard.classList.add('fb-feature');
         const jingyuLabel = document.createElement('label');
-        jingyuLabel.textContent = '鯨遇每日查看次數';
+        jingyuLabel.textContent = '鲸遇每日查看次数';
         const jingyuInput = document.createElement('input');
         jingyuInput.type = 'number';
         jingyuInput.min = '1';
@@ -389,7 +389,7 @@ function mountPanel(ctx, page) {
         jingyuLabel.append(jingyuInput);
         const jingyuInfo = document.createElement('p');
         jingyuInfo.className = 'fb-muted';
-        jingyuInfo.textContent = '預設每天 10 次，最少 1 次；小鎮會依她清醒的時段分配查看時機，收到招呼或私訊時可能提前查看。';
+        jingyuInfo.textContent = '默认每天 10 次，最少 1 次；小镇会依她清醒的时段分配查看时机，收到招呼或私信时可能提前查看。';
         const socialFields = document.createElement('div');
         socialFields.className = 'fb-settings-fields';
         const socialGroup = document.createElement('div');
@@ -398,26 +398,26 @@ function mountPanel(ctx, page) {
         socialFields.append(socialGroup);
         socialCard.append(socialFields);
         const promptLabel = document.createElement('label');
-        promptLabel.textContent = '回合補充提示詞（最多 4000 字）';
+        promptLabel.textContent = '回合补充提示词（最多 4000 字）';
         const promptArea = document.createElement('textarea');
         promptArea.maxLength = 4_000;
-        promptArea.placeholder = '補充她在魚缸回合中的偏好、語氣或決策原則。不要放接入碼或其他憑證。';
+        promptArea.placeholder = '补充她在鱼缸回合中的偏好、语气或决策原则。不要放接入码或其他凭证。';
         promptLabel.append(promptArea);
         const promptInfo = document.createElement('p');
         promptInfo.className = 'fb-muted';
-        promptInfo.textContent = '補充提示會加在擴展內建回合提示後面，不會取代安全規則；儲存在本機魚缸設定檔，於下一次提示詞重建時生效。';
-        const save = makeButton('儲存設定');
+        promptInfo.textContent = '补充提示会加在扩展内建回合提示后面，不会取代安全规则；储存在本地鱼缸设置档，于下一次提示词重建时生效。';
+        const save = makeButton('储存设置');
         save.type = 'submit';
         const formStatus = document.createElement('p');
         formStatus.setAttribute('role', 'status');
-        const promptCard = card('內建回合提示');
+        const promptCard = card('内建回合提示');
         promptCard.classList.add('fb-wide');
         const promptDescription = document.createElement('p');
         promptDescription.className = 'fb-muted';
-        promptDescription.textContent = '內建提示詞會教模型辨識各種回合、使用提交工具、遵守時限與確認流程。上方文字框只用於增加你的偏好。';
+        promptDescription.textContent = '内建提示词会教模型辨识各种回合、使用提交工具、遵守时限与确认流程。上方文字框只用于增加你的偏好。';
         const promptDetails = document.createElement('details');
         const promptSummary = document.createElement('summary');
-        promptSummary.textContent = '展開內建提示詞';
+        promptSummary.textContent = '展开内建提示词';
         const promptPre = document.createElement('pre');
         promptDetails.append(promptSummary, promptPre);
         promptCard.append(promptDescription, promptLabel, promptInfo, promptDetails, save, formStatus);
@@ -448,7 +448,7 @@ function mountPanel(ctx, page) {
             if (result?.message) feedback.textContent = result.message;
             return result;
           } catch {
-            feedback.textContent = '操作失敗，請稍後重試。';
+            feedback.textContent = '操作失败，请稍后重试。';
             return null;
           } finally {
             busy = false;
@@ -463,22 +463,22 @@ function mountPanel(ctx, page) {
           const phoneCount = Number.isSafeInteger(data.pendingPhoneEvents) ? data.pendingPhoneEvents : 0;
           const total = consents.length + proposals.length;
           pendingCard.dataset.state = total ? 'pending' : 'clear';
-          pendingCount.textContent = total ? `${total} 項待確認` : '目前沒有待確認';
+          pendingCount.textContent = total ? `${total} 项待确认` : '目前没有待确认';
           phoneUnreadCard.dataset.state = phoneCount ? 'pending' : 'clear';
-          phoneCountText.textContent = `${phoneCount} 則`;
+          phoneCountText.textContent = `${phoneCount} 则`;
           phoneNote.textContent = phoneCount
-            ? '尚未交給她查看；依設定的即時、摘要或手動模式處理。'
-            : '目前沒有未讀訊息。';
+            ? '尚未交给她查看；依设置的实时、摘要或手动模式处理。'
+            : '目前没有未读消息。';
           for (const item of consents) {
             const entry = document.createElement('article');
             entry.className = 'fb-card';
             const heading = document.createElement('h3');
             heading.textContent = `交往同意：${item.name}`;
             const desc = document.createElement('p');
-            desc.textContent = '她提出了交往請求，請選擇是否同意。';
+            desc.textContent = '她提出了交往请求，请选择是否同意。';
             const actions = document.createElement('div');
             actions.className = 'fb-actions';
-            for (const [label, value] of [['同意', 'yes'], ['不同意', 'no'], ['稍後再說', 'not_now']]) {
+            for (const [label, value] of [['同意', 'yes'], ['不同意', 'no'], ['稍后再说', 'not_now']]) {
               const button = makeButton(label);
               button.addEventListener('click', () => call('consent', [item.id, value]), { signal: ctx.signal });
               actions.append(button);
@@ -505,27 +505,27 @@ function mountPanel(ctx, page) {
             entry.append(params);
             const raw = document.createElement('details');
             const rawTitle = document.createElement('summary');
-            rawTitle.textContent = '展開查看原始操作指令';
+            rawTitle.textContent = '展开查看原始操作指令';
             const rawBody = document.createElement('pre');
             rawBody.textContent = JSON.stringify(item.proposal, null, 2);
             raw.append(rawTitle, rawBody);
             entry.append(raw);
             const note = document.createElement('p');
             note.className = 'fb-muted';
-            note.textContent = '確認前請核對操作、數量與價格。魚缸可能依島上規則自動兌換，餘額或實際費用以小鎮回執為準。';
+            note.textContent = '确认前请核对操作、数量与价格。鱼缸可能依岛上规则自动兑换，余额或实际费用以小镇回执为准。';
             entry.append(note);
             const actions = document.createElement('div');
             actions.className = 'fb-actions';
-            const approve = makeButton('我已核對，確認執行');
+            const approve = makeButton('我已核对，确认执行');
             approve.addEventListener('click', () => call('proposal', [item.id, true]), { signal: ctx.signal });
-            const reject = makeButton('略過');
+            const reject = makeButton('略过');
             reject.addEventListener('click', () => call('proposal', [item.id, false]), { signal: ctx.signal });
             actions.append(approve, reject);
             entry.append(actions);
             pendingList.append(entry);
           }
           if (!pendingList.childElementCount) {
-            const empty = makeEmpty('目前沒有需要你處理的事項。待確認的操作或同意請求會顯示在這裡。');
+            const empty = makeEmpty('目前没有需要你处理的事项。待确认的操作或同意请求会显示在这里。');
             empty.className = 'fb-pending-empty';
             pendingList.append(empty);
           }
@@ -543,17 +543,18 @@ function mountPanel(ctx, page) {
             heading.textContent = `${KIND_NAMES[turn.kind] ?? turn.kind} 回合`;
             const badge = document.createElement('span');
             badge.className = 'fb-pill';
-            badge.textContent = turn.status;
+            const timing = formatRecentTurnTime(turn);
+            badge.textContent = timing.status;
             const time = document.createElement('p');
             time.className = 'fb-muted';
-            time.textContent = new Date(turn.receivedAt).toLocaleString();
+            time.textContent = timing.time;
             head.append(heading, badge, time);
             summary.className = 'fb-recent-action';
             summary.textContent = typeof turn.summary === 'string' ? turn.summary : describeRecentAction(turn);
             entry.append(head, summary);
             recentList.append(entry);
           }
-          if (!recentList.childElementCount) recentList.append(makeEmpty('本次啟動後尚未收到回合。'));
+          if (!recentList.childElementCount) recentList.append(makeEmpty('本次启动后尚未收到回合。'));
         }
 
         async function renderLocal() {
@@ -562,14 +563,14 @@ function mountPanel(ctx, page) {
             const data = await ctx.invoke('status');
             if (ctx.signal.aborted) return;
             connection.className = 'fb-muted fb-subtitle';
-            connection.textContent = page === 'overview' ? '查看連線、待確認事項與帳務'
-              : page === 'settings' ? '調整喚醒方式與回合偏好' : '島上內容已整理為易讀條列';
+            connection.textContent = page === 'overview' ? '查看连接、待确认事项与账务'
+              : page === 'settings' ? '调整唤醒方式与回合偏好' : '岛上内容已整理为易读条列';
             if (data.codeConfigured && document.activeElement !== accessCode) accessCode.value = '';
             if (!accessCodeMessagePinned && !accessCode.value) {
               accessCodeStatus.textContent = data.codeConfigured ? '已填入' : '尚未填入';
             }
-            statusText.textContent = data.status ?? '狀態未知';
-            statusText.className = data.status === '已連線' ? 'fb-good' : 'fb-bad';
+            statusText.textContent = data.status ?? '状态未知';
+            statusText.className = data.status === '已连接' ? 'fb-good' : 'fb-bad';
             statusText.classList.add('fb-connection');
             if (page === 'overview') {
               const wakeDisplay = formatWakeDisplay(data);
@@ -577,16 +578,18 @@ function mountPanel(ctx, page) {
               idleNote.textContent = wakeDisplay.note;
               nextWakeText.textContent = wakeDisplay.countdown;
             }
-            wake.disabled = data.status !== '已連線' || data.wakeAfter > 0;
+            wake.disabled = data.status !== '已连接' || data.wakeAfter > 0;
             wake.textContent = data.wakeAfter > 0
-              ? `手動喚醒（${Math.ceil(data.wakeAfter / 1000)} 秒後可用）` : '手動喚醒';
+              ? `手动唤醒（${Math.ceil(data.wakeAfter / 1000)} 秒后可用）` : '手动唤醒';
             if (page === 'overview') {
           const pendingKey = JSON.stringify([data.consents ?? [], data.proposals ?? [], data.pendingPhoneEvents ?? 0]);
               if (pendingKey !== pendingFingerprint) {
                 pendingFingerprint = pendingKey;
                 renderPending(data);
               }
-              const recentKey = JSON.stringify((data.recentTurns ?? []).map(({ id, status, answer }) => [id, status, answer]));
+              const recentKey = JSON.stringify((data.recentTurns ?? []).map((turn) => [
+                turn.id, formatRecentTurnTime(turn), turn.summary,
+              ]));
               if (recentKey !== recentFingerprint) {
                 recentFingerprint = recentKey;
                 renderRecent(data.recentTurns);
@@ -606,12 +609,12 @@ function mountPanel(ctx, page) {
               promptArea.value = settings.turnPrompt ?? '';
             }
           } catch {
-            connection.textContent = '無法讀取連線狀態';
+            connection.textContent = '无法读取连接状态';
             wake.disabled = true;
             if (page === 'overview' && pendingCard.dataset.state === 'checking') {
               pendingCard.dataset.state = 'checking';
-              pendingCount.textContent = '暫時無法讀取';
-              pendingList.replaceChildren(makeEmpty('連線狀態讀取失敗，待確認事項暫時無法更新。'));
+              pendingCount.textContent = '暂时无法读取';
+              pendingList.replaceChildren(makeEmpty('连接状态读取失败，待确认事项暂时无法更新。'));
             }
           }
         }
@@ -621,17 +624,17 @@ function mountPanel(ctx, page) {
           if (!data) return;
           const rawStatus = data.status ?? {};
           const amount = rawStatus.piggy_yuan ?? rawStatus.balance_yuan;
-          balanceText.textContent = amount == null ? '目前讀不到餘額' : `${amount} 元`;
-          balanceNote.textContent = rawStatus.piggy_stale ? '這是小鎮上次讀到的餘額，不是即時數字。'
-            : rawStatus.piggy_known === false ? (rawStatus.piggy_note ?? '餘額未知；未知不代表沒有餘額。') : '餘額以小鎮帳戶資料為準。';
+          balanceText.textContent = amount == null ? '目前读不到余额' : `${amount} 元`;
+          balanceNote.textContent = rawStatus.piggy_stale ? '这是小镇上次读到的余额，不是实时数字。'
+            : rawStatus.piggy_known === false ? (rawStatus.piggy_note ?? '余额未知；未知不代表没有余额。') : '余额以小镇账户资料为准。';
           const ghost = rawStatus.ghost_today ?? {};
           ghostText.textContent = `${ghost.yuan ?? '0.00'} 元 · ${ghost.n ?? 0} 次`;
           ghostNote.textContent = [ghost.line, ghost.not_charged ? `其中 ${ghost.not_charged} 次未扣款` : ''].filter(Boolean).join(' · ')
-            || '顯示今天的代寫費；是否代寫以魚缸帳單為準。';
+            || '显示今天的代写费；是否代写以鱼缸帐单为准。';
           const updatedAt = Number(data.updatedAt);
           refreshed.textContent = Number.isFinite(updatedAt) && updatedAt > 0
-            ? `帳務資料更新：${new Date(updatedAt).toLocaleTimeString()}`
-            : '尚未取得魚缸資料。';
+            ? `账务资料更新：${new Date(updatedAt).toLocaleTimeString('zh-CN')}`
+            : '尚未取得鱼缸资料。';
         }
 
         async function refreshIsland() {
@@ -640,20 +643,20 @@ function mountPanel(ctx, page) {
           const status = data.status ?? {};
           const isle = status.isle ?? {};
           if (isle.here === true) {
-            isleStatus.textContent = formatIsleList(status.now_line)[0] || '她目前在島上。';
+            isleStatus.textContent = formatIsleList(status.now_line)[0] || '她目前在岛上。';
           } else {
-            isleStatus.textContent = isle.open === false ? '魚缸島目前未開放。' : '她目前不在島上。';
+            isleStatus.textContent = isle.open === false ? '鱼缸岛目前未开放。' : '她目前不在岛上。';
           }
           const updatedAt = Number(data.updatedAt);
           const personalUpdatedAt = Number(data.personalUpdatedAt);
           isleUpdated.textContent = Number.isFinite(updatedAt) && updatedAt > 0
-            ? `島況 ${new Date(updatedAt).toLocaleTimeString()} · 個人資料 ${Number.isFinite(personalUpdatedAt) && personalUpdatedAt > 0 ? new Date(personalUpdatedAt).toLocaleTimeString() : '尚未取得'}`
-            : '尚未取得島上資料。';
+            ? `岛况 ${new Date(updatedAt).toLocaleTimeString('zh-CN')} · 个人资料 ${Number.isFinite(personalUpdatedAt) && personalUpdatedAt > 0 ? new Date(personalUpdatedAt).toLocaleTimeString('zh-CN') : '尚未取得'}`
+            : '尚未取得岛上资料。';
           personalGrid.replaceChildren();
           const personal = data.personal ?? {};
           const personalLabels = [
-            ['coin', '鯨幣'], ['ticket', '飯票'], ['exchangeRate', '兌換所匯率'],
-            ['identity', '身份'], ['residence', '住處'], ['location', '位置'],
+            ['coin', '鲸币'], ['ticket', '饭票'], ['exchangeRate', '兑换所汇率'],
+            ['identity', '身份'], ['residence', '住处'], ['location', '位置'],
           ];
           for (const [key, label] of personalLabels) {
             const value = personal[key];
@@ -671,13 +674,13 @@ function mountPanel(ctx, page) {
           const portraitUrl = typeof data.portrait?.full === 'string' ? data.portrait.full : '';
           if (portraitUrl && portraitSource !== portraitUrl && portraitRequestSource !== portraitUrl) {
             portraitRequestSource = portraitUrl;
-            portraitEmpty.textContent = '正在載入整套立繪…';
+            portraitEmpty.textContent = '正在加载整套立绘…';
             islePortrait.replaceChildren(portraitEmpty);
             void ctx.invokeBinary('portraitImage').then((blob) => {
               if (ctx.signal.aborted || portraitRequestSource !== portraitUrl) return;
               portraitRequestSource = '';
               if (blob.type !== 'image/webp' || !blob.size) {
-                portraitEmpty.textContent = '立繪圖片暫時無法載入。';
+                portraitEmpty.textContent = '立绘图片暂时无法加载。';
                 return;
               }
               if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
@@ -685,19 +688,19 @@ function mountPanel(ctx, page) {
               portraitSource = portraitUrl;
               const image = document.createElement('img');
               image.src = portraitObjectUrl;
-              image.alt = '她在魚缸島上的整套立繪';
+              image.alt = '她在鱼缸岛上的整套立绘';
               image.addEventListener('error', () => {
                 if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
                 portraitObjectUrl = undefined;
                 portraitSource = '';
                 islePortrait.replaceChildren(portraitEmpty);
-                portraitEmpty.textContent = '立繪圖片暫時無法顯示。';
+                portraitEmpty.textContent = '立绘图片暂时无法显示。';
               }, { once: true, signal: ctx.signal });
               islePortrait.replaceChildren(image);
             }).catch(() => {
               if (ctx.signal.aborted || portraitRequestSource !== portraitUrl) return;
               portraitRequestSource = '';
-              portraitEmpty.textContent = '立繪圖片暫時無法載入。';
+              portraitEmpty.textContent = '立绘图片暂时无法加载。';
             });
           } else if (!portraitUrl) {
             if (portraitObjectUrl) URL.revokeObjectURL(portraitObjectUrl);
@@ -705,26 +708,26 @@ function mountPanel(ctx, page) {
             portraitSource = '';
             portraitRequestSource = '';
             portraitEmpty.textContent = isle.here === true
-              ? '魚缸目前沒有提供可顯示的整套立繪。'
-              : '她上島後，這裡會顯示魚缸提供的整套立繪。';
+              ? '鱼缸目前没有提供可显示的整套立绘。'
+              : '她上岛后，这里会显示鱼缸提供的整套立绘。';
             islePortrait.replaceChildren(portraitEmpty);
           } else if (portraitSource === portraitUrl) {
             // Keep the existing object URL while the status and personal data refresh.
           } else {
-            portraitEmpty.textContent = '正在載入整套立繪…';
+            portraitEmpty.textContent = '正在加载整套立绘…';
           }
         }
 
         function schedulePhoneSettingsSave() {
           phoneSettingsDirty = true;
-          phoneSaveStatus.textContent = '變更已暫存，正在自動保存…';
+          phoneSaveStatus.textContent = '变更已暂存，正在自动保存…';
           clearTimeout(phoneSaveTimer);
           phoneSaveTimer = setTimeout(() => { void savePhoneSettings(); }, 500);
         }
 
         function scheduleWakeSettingsSave() {
           wakeSettingsDirty = true;
-          wakeSaveStatus.textContent = '變更已暫存，正在自動保存…';
+          wakeSaveStatus.textContent = '变更已暂存，正在自动保存…';
           clearTimeout(wakeSaveTimer);
           wakeSaveTimer = setTimeout(() => { void saveWakeSettings(); }, 500);
         }
@@ -737,14 +740,14 @@ function mountPanel(ctx, page) {
           const autoValid = autoRaw !== '' && Number.isInteger(autoValue) && (autoValue === 0 || (autoValue >= 5 && autoValue <= 480));
           const manualValid = Number.isInteger(manualValue) && manualValue >= 5 && manualValue <= 60;
           if (!autoValid || !manualValid) {
-            wakeSaveStatus.textContent = '自動間隔填 0 或 5–480；手動冷卻填 5–60 分鐘，修正後會自動保存。';
+            wakeSaveStatus.textContent = '自动间隔填 0 或 5–480；手动冷却填 5–60 分钟，修正后会自动保存。';
             return;
           }
           if (busy) {
             wakeSaveTimer = setTimeout(() => { void saveWakeSettings(); }, 500);
             return;
           }
-          wakeSaveStatus.textContent = '正在自動保存…';
+          wakeSaveStatus.textContent = '正在自动保存…';
           const result = await call('saveSettings', [{
             autoWakeMinutes: autoValue === 0 ? null : autoValue,
             manualWakeMinutes: manualValue,
@@ -752,10 +755,10 @@ function mountPanel(ctx, page) {
           if (result?.ok) {
             wakeSettingsDirty = false;
             settingsFingerprint = JSON.stringify(result.settings);
-            wakeSaveStatus.textContent = '已保存；新的間隔在下一個成功回合生效。';
+            wakeSaveStatus.textContent = '已保存；新的间隔在下一个成功回合生效。';
           } else {
             wakeSettingsDirty = true;
-            wakeSaveStatus.textContent = result?.message ?? '自動保存失敗，請稍後再改一次。';
+            wakeSaveStatus.textContent = result?.message ?? '自动保存失败，请稍后再改一次。';
           }
         }
 
@@ -765,53 +768,53 @@ function mountPanel(ctx, page) {
           const parsedMinutes = Number(phoneDigestInput.value);
           if (mode === 'digest' && (!Number.isInteger(parsedMinutes) || parsedMinutes < 1 || parsedMinutes > 60)) {
             phoneSettingsDirty = true;
-            phoneSaveStatus.textContent = '摘要間隔請填 1–60 的整數，修正後會自動保存。';
+            phoneSaveStatus.textContent = '摘要间隔请填 1–60 的整数，修正后会自动保存。';
             return;
           }
           if (busy) {
             phoneSaveTimer = setTimeout(() => { void savePhoneSettings(); }, 500);
             return;
           }
-          phoneSaveStatus.textContent = '正在自動保存…';
+          phoneSaveStatus.textContent = '正在自动保存…';
           const payload = { phoneNotifyMode: mode };
           if (mode === 'digest') payload.phoneDigestMinutes = parsedMinutes;
           const result = await call('saveSettings', [payload]);
           if (result?.ok) {
             phoneSettingsDirty = false;
             settingsFingerprint = JSON.stringify(result.settings);
-            phoneSaveStatus.textContent = '已自動保存';
+            phoneSaveStatus.textContent = '已自动保存';
           } else {
             phoneSettingsDirty = true;
-            phoneSaveStatus.textContent = result?.message ?? '自動保存失敗，請稍後再改一次。';
+            phoneSaveStatus.textContent = result?.message ?? '自动保存失败，请稍后再改一次。';
           }
         }
 
         wake.addEventListener('click', () => call('wake'), { signal: ctx.signal });
         accessCode.addEventListener('input', () => {
           accessCodeMessagePinned = false;
-          accessCodeStatus.textContent = '輸入中；離開欄位後自動保存';
+          accessCodeStatus.textContent = '输入中；离开字段后自动保存';
         }, { signal: ctx.signal });
         accessCode.addEventListener('change', async () => {
           const value = accessCode.value.trim();
           if (!value) return;
           if (!/^fbo_[A-Za-z0-9_-]+$/.test(value)) {
             accessCodeMessagePinned = true;
-            accessCodeStatus.textContent = '格式不正確；接入碼應以 fbo_ 開頭。';
+            accessCodeStatus.textContent = '格式不正确；接入码应以 fbo_ 开头。';
             return;
           }
           accessCodeMessagePinned = true;
-          accessCodeStatus.textContent = '正在保存接入碼…';
+          accessCodeStatus.textContent = '正在保存接入码…';
           const result = await call('saveTownCode', [value]);
           accessCode.value = '';
           accessCodeStatus.textContent = result?.ok
-            ? '已自動保存並填入；欄位已清空。'
-            : (result?.message ?? '保存失敗；請確認接入碼後重試。');
+            ? '已自动保存并填入；字段已清空。'
+            : (result?.message ?? '保存失败；请确认接入码后重试。');
         }, { signal: ctx.signal });
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
           clearTimeout(wakeSaveTimer);
           clearTimeout(phoneSaveTimer);
-          formStatus.textContent = '正在儲存…';
+          formStatus.textContent = '正在储存…';
           const autoWakeMinutes = Number(autoInput.value) === 0 ? null : Number(autoInput.value);
           const result = await call('saveSettings', [{
             autoWakeMinutes, manualWakeMinutes: Number(manualInput.value),
@@ -823,10 +826,10 @@ function mountPanel(ctx, page) {
             wakeSettingsDirty = false;
             phoneSettingsDirty = false;
             settingsFingerprint = JSON.stringify(result.settings);
-            phoneSaveStatus.textContent = '已自動保存';
-            wakeSaveStatus.textContent = '已保存；新的間隔在下一個成功回合生效。';
+            phoneSaveStatus.textContent = '已自动保存';
+            wakeSaveStatus.textContent = '已保存；新的间隔在下一个成功回合生效。';
           }
-          formStatus.textContent = result?.message ?? '設定未儲存。';
+          formStatus.textContent = result?.message ?? '设置未储存。';
         }, { signal: ctx.signal });
         form.addEventListener('input', (event) => {
           if (event.target === autoInput || event.target === manualInput) scheduleWakeSettingsSave();
@@ -842,9 +845,9 @@ function mountPanel(ctx, page) {
           void refreshIsland();
           ctx.interval(refreshIsland, 60_000);
         } else {
-          promptPre.textContent = '載入內建提示詞…';
+          promptPre.textContent = '加载内建提示词…';
           void ctx.invoke('promptTemplate').then((result) => { promptPre.textContent = result.prompt ?? ''; })
-            .catch(() => { promptPre.textContent = '無法載入內建提示詞。'; });
+            .catch(() => { promptPre.textContent = '无法加载内建提示词。'; });
         }
 }
 
@@ -878,17 +881,31 @@ function makeEmpty(text) {
   return empty;
 }
 
+export function formatRecentTurnTime(turn, now = Date.now()) {
+  const format = (time) => new Date(time).toLocaleString('zh-CN');
+  if (turn.status === '已提交') return {
+    status: '已完成',
+    time: Number.isFinite(turn.completedAt) ? `完成于 ${format(turn.completedAt)}` : '',
+  };
+  if (turn.status === '已关闭') return { status: '已关闭', time: '' };
+  const expired = turn.status === '已逾期' || turn.deadline <= now;
+  return {
+    status: expired ? '已逾期' : turn.status,
+    time: Number.isFinite(turn.deadline) ? `${expired ? '逾期截止' : '截止于'} ${format(turn.deadline)}` : '',
+  };
+}
+
 export function describeRecentAction(turn) {
   if (!turn || turn.status !== '已提交') {
-    return turn?.status === '處理中' ? '正在整理回合回覆。' : '這回合尚未完成。';
+    return turn?.status === '处理中' ? '正在整理回合回复。' : '这回合尚未完成。';
   }
-  if (turn.kind === 'visit') return '在串門時回覆了對方。';
-  if (turn.kind === 'activity') return '在活動中回應了一句。';
-  if (turn.kind === 'game') return '在牌桌送出了一步回應。';
-  if (turn.kind === 'jingyu') return '在鯨遇打招呼或回應了魚友。';
+  if (turn.kind === 'visit') return '在串门时回复了对方。';
+  if (turn.kind === 'activity') return '在活动中回应了一句。';
+  if (turn.kind === 'game') return '在牌桌送出了一步回应。';
+  if (turn.kind === 'jingyu') return '在鲸遇打招呼或回应了鱼友。';
   let value;
-  try { value = JSON.parse(turn.answer ?? ''); } catch { return '已完成一次自主決定。'; }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return '已完成一次自主決定。';
+  try { value = JSON.parse(turn.answer ?? ''); } catch { return '已完成一次自主决定。'; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '已完成一次自主决定。';
   let decision = value;
   if (typeof value.answer === 'string') {
     try {
@@ -898,15 +915,15 @@ export function describeRecentAction(turn) {
   }
   const operation = decision.world && typeof decision.world === 'object' ? decision.world : undefined;
   const action = String(operation?.do ?? decision.goto?.place ?? decision.action ?? '');
-  if (!action || action === 'none' || action === 'rest') return '選擇暫時休息，等待下一次喚醒。';
-  if (decision.phone?.length) return '決定傳訊聯絡魚友。';
+  if (!action || action === 'none' || action === 'rest') return '选择暂时休息，等待下一次唤醒。';
+  if (decision.phone?.length) return '决定发消息联系鱼友。';
   const label = ACTION_NAMES[action];
-  if (!label) return '決定進行一項島上活動。';
+  if (!label) return '决定进行一项岛上活动。';
   const destination = [operation?.to, operation?.place, decision.goto?.target]
     .find((item) => typeof item === 'string' && item.trim() && !/^(?:f|s|ot|spot|lot|item)_/iu.test(item));
-  if (action === 'visit' && destination) return `決定去「${destination}」串門。`;
-  if (action === 'walk' && destination) return `決定前往「${destination}」。`;
-  return `決定${label}。`;
+  if (action === 'visit' && destination) return `决定去「${destination}」串门。`;
+  if (action === 'walk' && destination) return `决定前往「${destination}」。`;
+  return `决定${label}。`;
 }
 
 export function formatWakeDisplay(data = {}) {
@@ -923,41 +940,41 @@ export function formatWakeDisplay(data = {}) {
   let interval;
   let note;
   if (configured !== null) {
-    interval = `${configured} 分鐘`;
+    interval = `${configured} 分钟`;
     if (!data.nextWakeAt) {
-      note = `固定設定 ${configured} 分鐘；下一個成功回合交卷時開始排程。`;
+      note = `固定设置 ${configured} 分钟；下一个成功回合交卷时开始调度。`;
     } else if (mode === 'fixed' && scheduled === configured) {
-      note = `固定 ${configured} 分鐘；AI 回覆其他時間時，擴展會以這個設定送交小鎮。`;
+      note = `固定 ${configured} 分钟；AI 回复其他时间时，扩展会以这个设置送交小镇。`;
     } else {
-      const previous = scheduled === undefined ? '既有' : mode === 'ai' ? `AI 選的 ${scheduled} 分鐘` : mode === 'fixed' ? `固定的 ${scheduled} 分鐘` : `既有 ${scheduled} 分鐘`;
-      note = `目前固定設定 ${configured} 分鐘；這次倒數仍是${previous}排程，下一個成功回合才套用新設定。`;
+      const previous = scheduled === undefined ? '既有' : mode === 'ai' ? `AI 选的 ${scheduled} 分钟` : mode === 'fixed' ? `固定的 ${scheduled} 分钟` : `既有 ${scheduled} 分钟`;
+      note = `目前固定设置 ${configured} 分钟；这次倒计时仍是${previous}调度，下一个成功回合才套用新设置。`;
     }
   } else if (mode === 'ai' && scheduled !== undefined) {
-    interval = `${scheduled} 分鐘`;
-    note = `這次由 AI 選擇 ${scheduled} 分鐘後再醒。`;
+    interval = `${scheduled} 分钟`;
+    note = `这次由 AI 选择 ${scheduled} 分钟后再醒。`;
   } else if (mode === 'fixed' && scheduled !== undefined) {
-    interval = '由 AI 決定';
-    note = `目前已改為由 AI 決定；這次倒數仍按固定 ${scheduled} 分鐘排定，下一個成功回合才由 AI 選時間。`;
+    interval = '由 AI 决定';
+    note = `目前已改为由 AI 决定；这次倒计时仍按固定 ${scheduled} 分钟排定，下一个成功回合才由 AI 选时间。`;
   } else if (scheduled !== undefined) {
-    interval = '由 AI 決定';
-    note = `目前倒數約 ${scheduled} 分鐘；舊排程來源未記錄，之後的設定會在下一個成功回合生效。`;
+    interval = '由 AI 决定';
+    note = `目前倒计时约 ${scheduled} 分钟；旧调度来源未记录，之后的设置会在下一个成功回合生效。`;
   } else {
-    interval = '由 AI 決定';
-    note = '取得自主決定回合並成功交卷後，會顯示本次安排。';
+    interval = '由 AI 决定';
+    note = '取得自主决定回合并成功交卷后，会显示本次安排。';
   }
 
   const countdown = data.nextWakeAt
     ? typeof data.wakeInMs === 'number' && data.wakeInMs > 0
-      ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分鐘後` : '時間已到'
+      ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分钟后` : '时间已到'
     : '尚未排定';
   return { interval, note, countdown };
 }
 
 const ISLE_LABELS = {
-  name: '名稱', title: '項目', label: '項目', text: '內容', line: '近況', description: '說明', desc: '說明',
-  status: '狀態', state: '狀態', location: '位置', place: '地點', where: '位置', balance: '餘額',
-  piggy_yuan: '帳戶餘額', coin: '鯨幣', yuan: '金額', price: '價格', count: '數量', n: '數量',
-  land: '土地', lot: '地塊', shop: '店鋪', crop: '作物', item: '物品', next_at: '下次時間', due_at: '到期時間',
+  name: '名称', title: '项目', label: '项目', text: '内容', line: '近况', description: '说明', desc: '说明',
+  status: '状态', state: '状态', location: '位置', place: '地点', where: '位置', balance: '余额',
+  piggy_yuan: '账户余额', coin: '鲸币', yuan: '金额', price: '价格', count: '数量', n: '数量',
+  land: '土地', lot: '地块', shop: '店铺', crop: '作物', item: '物品', next_at: '下次时间', due_at: '到期时间',
 };
 const HIDDEN_ISLE_KEYS = new Set(['id', 'fish_id', 'spot_id', 'lot_id', 'item_id', 'run_id', 'ref', 'code', 'ok', 'type', 'kind', 'topic', 'page', 'next', 'pics', 'do', 'action', 'raw', 'query']);
 
@@ -976,14 +993,14 @@ function readableItem(value) {
     if (HIDDEN_ISLE_KEYS.has(key) || /(?:^|_)id$/iu.test(key)
       || ['name', 'title', 'label', 'text', 'line', 'description', 'desc'].includes(key)) return [];
     const display = readableValue(child);
-    if (display) return [`${ISLE_LABELS[key] ?? '補充'}：${display}`];
+    if (display) return [`${ISLE_LABELS[key] ?? '补充'}：${display}`];
     if (Array.isArray(child)) {
       const values = child.map(readableItem).filter(Boolean);
-      return values.length ? [`${ISLE_LABELS[key] ?? '補充'}：${values.join('、')}`] : [];
+      return values.length ? [`${ISLE_LABELS[key] ?? '补充'}：${values.join('、')}`] : [];
     }
     if (child && typeof child === 'object') {
       const nested = readableItem(child);
-      return nested ? [`${ISLE_LABELS[key] ?? '補充'}：${nested}`] : [];
+      return nested ? [`${ISLE_LABELS[key] ?? '补充'}：${nested}`] : [];
     }
     return [];
   });
@@ -1013,7 +1030,7 @@ export function formatIsleList(data) {
     for (const part of prepared.split(/[\r\n，,；;。！？]+/u)) {
       const line = part.replace(/\s+/gu, ' ').replace(/^[\s:：·、-]+|[\s:：·、-]+$/gu, '').trim();
       if (!line || line.length < 2 || /(?:turn\.packet|world\.do|\b(?:look|kind|agency|within_s|static|json|api)\b|\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]*\b|[{}[\]])/iu.test(line)) continue;
-      if (/^(?:写法|用法|格式|請求|回合類型)[:：]?/u.test(line)) continue;
+      if (/^(?:写法|用法|格式|请求|請求|回合[类類]型)[:：]?/u.test(line)) continue;
       if (!seen.has(line)) { seen.add(line); results.push(line); }
     }
   }
@@ -1021,15 +1038,15 @@ export function formatIsleList(data) {
 }
 
 export function formatIsleResponse(data) {
-  if (typeof data === 'string') return cleanIslandText(data) || '魚缸未提供可讀的島上近況。';
-  if (!data || typeof data !== 'object') return '魚缸未提供可讀的島上近況。';
+  if (typeof data === 'string') return cleanIslandText(data) || '鱼缸未提供可读的岛上近况。';
+  if (!data || typeof data !== 'object') return '鱼缸未提供可读的岛上近况。';
   const text = cleanIslandText(readableValue(data.text));
   if (text) return text;
   const items = Array.isArray(data.items) ? data.items : [];
   const lines = items.map(readableItem).filter(Boolean).map((item) => `• ${item}`);
   if (lines.length) return lines.join('\n');
   const fallback = readableItem(data);
-  return fallback || '魚缸未提供可讀的島上近況。';
+  return fallback || '鱼缸未提供可读的岛上近况。';
 }
 
 function cleanIslandText(value) {
@@ -1037,15 +1054,15 @@ function cleanIslandText(value) {
     .replace(/```[\s\S]*?```/gu, '')
     .replace(/`[^`\n]*`/gu, '')
     .replace(/\{[^{}\n]*:[^{}\n]*\}/gu, '')
-    .replace(/[（(]\s*写法\s*[:：]\s*look\s+怎么做\s+habit\s*[）)]/giu, '（可查詢個人習慣）')
-    .replace(/[（(]\s*写法\s*[:：]\s*look\s+怎么做\s+taste\s*[）)]/giu, '（可查詢飲食口味）')
-    .replace(/每个决定回合\s*[（(]\s*kind\s+agency\s*[）)]/giu, '每個自主決定回合')
-    .replace(/岛上的内容在\s*turn\.packet\.isle\s*[（(]\s*static\s*规范版本\s*[,，]\s*within_s\s*秒内回\s*[）)]/giu, '島上的近況會定時更新')
-    .replace(/不用写\s*go\s*[,，]\s*写\s*leave\s*也不会离岛/giu, '回合中不會自動離島')
-    .replace(/turn\.packet\.isle/giu, '島上狀況')
-    .replace(/\bkind\s+agency\b/giu, '自主決定回合')
-    .replace(/\bwithin_s\b/giu, '更新間隔')
-    .replace(/\bstatic\b/giu, '固定資訊')
+    .replace(/[（(]\s*写法\s*[:：]\s*look\s+怎么做\s+habit\s*[）)]/giu, '（可查询个人习惯）')
+    .replace(/[（(]\s*写法\s*[:：]\s*look\s+怎么做\s+taste\s*[）)]/giu, '（可查询饮食口味）')
+    .replace(/每个决定回合\s*[（(]\s*kind\s+agency\s*[）)]/giu, '每个自主决定回合')
+    .replace(/岛上的内容在\s*turn\.packet\.isle\s*[（(]\s*static\s*规范版本\s*[,，]\s*within_s\s*秒内回\s*[）)]/giu, '岛上的近况会定时更新')
+    .replace(/不用写\s*go\s*[,，]\s*写\s*leave\s*也不会离岛/giu, '回合中不会自动离岛')
+    .replace(/turn\.packet\.isle/giu, '岛上状况')
+    .replace(/\bkind\s+agency\b/giu, '自主决定回合')
+    .replace(/\bwithin_s\b/giu, '更新间隔')
+    .replace(/\bstatic\b/giu, '固定信息')
     .replace(/\b(?:kind|agency|go|leave|look|do)\b/giu, '')
     .replace(/\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]*\b/gu, '')
     .replace(/\b(?:[A-Za-z][\w$-]*\.)+[A-Za-z][\w$-]*\b/gu, '')
@@ -1059,18 +1076,18 @@ function cleanIslandText(value) {
 }
 
 function describeProposal(proposal) {
-  if (!proposal || typeof proposal !== 'object') return { title: '待確認操作', params: [] };
+  if (!proposal || typeof proposal !== 'object') return { title: '待确认操作', params: [] };
   if (proposal.kind === 'agency') {
     const answer = proposal.answer ?? {};
     return {
-      title: '報名遊戲',
+      title: '报名游戏',
       params: Object.entries(answer).map(([key, value]) => [PARAM_NAMES[key] ?? key, present(value, key)]),
     };
   }
   if (proposal.kind === 'goto') {
     const goto = proposal.goto ?? {};
     return {
-      title: ACTION_NAMES[goto.place] ?? `島上操作：${String(goto.place ?? '未知')}`,
+      title: ACTION_NAMES[goto.place] ?? `岛上操作：${String(goto.place ?? '未知')}`,
       params: Object.entries(goto).filter(([key]) => key !== 'place')
         .map(([key, value]) => [PARAM_NAMES[key] ?? key, present(value, key)]),
     };
@@ -1078,9 +1095,9 @@ function describeProposal(proposal) {
   const world = proposal.world ?? {};
   const action = String(world.do ?? '未知操作');
   return {
-    title: ACTION_NAMES[action] ?? `島上操作：${action}`,
+    title: ACTION_NAMES[action] ?? `岛上操作：${action}`,
     params: Object.entries(world).filter(([key]) => key !== 'do')
-      .map(([key, value]) => [key === 'spot' && action === 'table' ? '牌桌編號' : PARAM_NAMES[key] ?? key, present(value, key)]),
+      .map(([key, value]) => [key === 'spot' && action === 'table' ? '牌桌编号' : PARAM_NAMES[key] ?? key, present(value, key)]),
   };
 }
 

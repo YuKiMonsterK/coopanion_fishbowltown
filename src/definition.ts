@@ -4,7 +4,7 @@ import { FishbowlWorld, LOOK, SUBMIT, TURN_EVENT } from './world.ts';
 
 export const FISHBOWL: WorldDefinition<Config> = {
   id: 'fishbowltown',
-  label: '魚缸島',
+  label: '鱼缸岛',
   defaults: () => ({ ...DEFAULTS }),
   create: (ctx) => new FishbowlWorld(ctx.dataDir, undefined, {
     get: (name) => ctx.secret(name),
@@ -12,9 +12,11 @@ export const FISHBOWL: WorldDefinition<Config> = {
   }),
   describe: {
     tools: describeTools([SUBMIT, LOOK], {
-      [SUBMIT.name]: '提交一個仍有效的魚缸回合答案。',
-      [LOOK.name]: '唯讀查詢島上資訊或操作指南。',
+      [SUBMIT.name]: '提交一个仍有效的鱼缸回合答案。',
+      [LOOK.name]: '只读查询岛上信息或操作指南。',
     }),
-    events: [{ type: TURN_EVENT, description: '魚缸島送來一個等待她回答的回合。', trigger: 'flush' }],
+    // Runtime uses `preempt` for time-critical game/build turns and `flush`
+    // for the remaining turns, so the self-description leaves trigger open.
+    events: [{ type: TURN_EVENT, description: '鱼缸岛送来一个等待她回答的回合。' }],
   },
 };

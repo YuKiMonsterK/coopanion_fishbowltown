@@ -1,8 +1,8 @@
 {
   "name": "cortico-world-fishbowltown",
-  "version": "0.2.11",
+  "version": "0.2.19",
   "type": "module",
-  "description": "Independent Cortico World integration for Fishbowl Town's documented outside-fish API",
+  "description": "基于鱼缸小镇外来鱼 API 的独立 Cortico World 扩展",
   "license": "MIT",
   "keywords": [
     "cortico-world",
@@ -16,7 +16,7 @@
   "cortico": {
     "kind": "world",
     "api": 6,
-    "displayName": "魚缸島",
+    "displayName": "鱼缸岛",
     "webUiClient": "src/panel.js",
     "tags": ["game", "companion", "internet", "requires-key", "experimental", "high-cost"],
     "describe": "describe.json"
