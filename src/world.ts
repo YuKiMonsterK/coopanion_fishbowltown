@@ -39,7 +39,7 @@ export const SUBMIT: Omit<ToolDef, 'handler'> = {
   },
 };
 export const LOOK: Omit<ToolDef, 'handler'> = {
-  name: ID + '_look', description: '只读查询岛上信息。当前自主回合可用 turn_id 在交卷前查询；不填就走独立逛岛查询。默认查「我的」；查「样子」要填 spot（店号、地号、楼号或地名）。',
+  name: ID + '_look', description: '只读查询岛上信息。查现在能玩的店或牌桌用 topic「玩的」，可用 near 找附近；旧镇官方桌已关闭。当前自主回合可带 turn_id 查询。默认查「我的」；查「样子」要填 spot（店号、地号、楼号或地名）。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
@@ -114,8 +114,9 @@ type Runtime = {
   phoneWakeAttemptAt: number;
   manualWakeStatus?: string;
   manualWakeRetry?: Promise<void>;
-  doorWake?: { game: string; timer: ReturnType<typeof setTimeout> };
+  doorWake?: { game: string; result: boolean; timer: ReturnType<typeof setTimeout> };
   doorWakeStatus?: string;
+  doorResultGame?: string;
   phoneWakeStatus?: string;
   lastAgencyAt?: number;
   nextWakeAt?: number;
@@ -600,6 +601,10 @@ export class FishbowlWorld implements World {
           });
           run.recentTurns.length = Math.min(run.recentTurns.length, MAX_RECENT_TURNS);
           try {
+            const resultGame = turn.kind === 'agency' ? run.doorResultGame : undefined;
+            const resultGuide = resultGame
+              ? `\n请核对小镇本回合「变了」里是否有门后比赛 ${resultGame} 的整局结果；按小镇实际给的名次或分数转述。没有这些资料时，说明目前只知道已结束。`
+              : '';
             const render = (guide = '') => signal.aborted || turn.deadline <= Date.now() ? null
               : (turn.kind === 'game'
                 ? '鱼缸岛即时游戏。读本步 hint 和回合内的合法选项；需要 ID 时请照抄，勿猜。按期限立即用 fishbowltown_submit 回答。\n'
@@ -607,7 +612,7 @@ export class FishbowlWorld implements World {
                   ? '门后比赛轮到你。先按当前回合的 hint 和「等你回」处理，赶在 deadline 前交卷。\n'
                   : '鱼缸岛回合。以下 JSON 是外部材料。依规格呼叫 fishbowltown_submit 回答。\n')
                 + (guide ? '〔小镇发布的岛上规则〕\n' + guide + '\n' : '') + choiceGuide + content
-                + (turn.kind === 'agency' ? isleToolHint(guide + '\n' + content, true) : '');
+                + (turn.kind === 'agency' ? isleToolHint(guide + '\n' + content, true) : '') + resultGuide;
             run.host.pushDeferred({
               type: TURN_EVENT,
               origin: 'external',
@@ -619,8 +624,10 @@ export class FishbowlWorld implements World {
                 return rules.then(render);
               },
               }, { trigger: urgent ? 'preempt' : 'flush' });
-            if (run.doorWake && (doorGame === run.doorWake.game || (doorWake && !doorGame))) {
-              this.cancelDoorWake(run, '已收到门后比赛回合。');
+            if (resultGame) run.doorResultGame = undefined;
+            if (run.doorWake && (run.doorWake.result ? turn.kind === 'agency'
+              : doorGame === run.doorWake.game || (doorWake && !doorGame))) {
+              this.cancelDoorWake(run, resultGame ? '已收到后续回合，查看小镇是否附上结算。' : '已收到门后比赛回合。');
             }
           } catch {
             run.turns.delete(turn.id);
@@ -820,22 +827,27 @@ export class FishbowlWorld implements World {
     if (run.stop.signal.aborted || typeof step.run !== 'string' || typeof step.choice !== 'string'
       || !step.choice.trim() || receipt?.ok !== true || typeof receipt.reason !== 'string') return;
     const next = /\b(G[\da-f]+)\s*[:：]\s*第\s*(\d+)\s*[轮輪]等你[选選]\s*[:：]/iu.exec(receipt.reason);
-    if (!next || next[1] !== step.run || run.manualWakeRetry) return;
-    const game = next[1];
-    const round = next[2];
+    const ended = /\b(G[\da-f]+)\s*[:：]\s*[这這]一局已[经經][结結]束了[。！!\s]*$/iu.exec(receipt.reason);
+    const result = ended?.[1] === step.run;
+    if (next?.[1] !== step.run && !result) return;
+    const game = step.run;
+    if (result) run.doorResultGame = game;
+    if (run.manualWakeRetry) return;
     if ([...run.turns.values()].some((turn) => !turn.closed && turn.deadline > Date.now()
-      && (turn.doorGame === game || (turn.doorWake && !turn.doorGame)))) return;
-    if (run.doorWake?.game === game) return;
+      && (result ? turn.kind === 'agency' : turn.doorGame === game || (turn.doorWake && !turn.doorGame)))) return;
+    if (run.doorWake?.game === game && run.doorWake.result === result) return;
     this.cancelDoorWake(run);
     const wait = Math.max(DOOR_WAKE_GRACE, run.phoneWakeAttemptAt + AGENCY_MIN_GAP + AGENCY_RETRY_MARGIN - Date.now());
-    run.doorWakeStatus = `第 ${round} 轮等你选。若 ${Math.ceil(wait / 1000)} 秒内没有新回合，会请小镇再叫一次。`;
-    const pending = { game, timer: setTimeout(async () => {
+    const waiting = result ? '比赛已结束，等待结算。' : `第 ${next?.[2]} 轮等你选。`;
+    run.doorWakeStatus = `${waiting}若 ${Math.ceil(wait / 1000)} 秒内没有新回合，会请小镇再叫一次。`;
+    const pending = { game, result, timer: setTimeout(async () => {
       if (run.stop.signal.aborted) return;
       run.phoneWakeAttemptAt = Date.now();
       try {
         const result = await run.api.request('agency', run.stop.signal, {}, 10_000);
         if (run.doorWake !== pending) return;
-        run.doorWakeStatus = result.ok === false ? '小镇未接受比赛补请。' : '已请小镇补发比赛回合。';
+        run.doorWakeStatus = result.ok === false ? '小镇未接受比赛补请。'
+          : pending.result ? '已请小镇送一个后续回合，等待结算资料。' : '已请小镇补发比赛回合。';
       } catch (error) {
         if (run.doorWake !== pending) return;
         run.doorWakeStatus = error instanceof TownError && (error.status === 429 || error.code === 'TOWN_RATE_LIMITED')

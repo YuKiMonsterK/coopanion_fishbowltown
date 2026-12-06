@@ -1047,7 +1047,7 @@ describe('Fishbowl World', () => {
     expect(h.requests.some(({ url }) => url === BASE + 'isle/look')).toBe(false);
   });
 
-  it.each(['missing', 'arrives', 'ended', 'other game', 'limited', 'stopped', 'recent manual wake'] as const)(
+  it.each(['missing', 'arrives', 'ended', 'result arrives', 'other game', 'limited', 'stopped', 'recent manual wake'] as const)(
     'only supplements a confirmed next door round using the native wake endpoint: %s', async (scenario) => {
       const h = harness();
       await h.world.start(h.host);
@@ -1059,7 +1059,7 @@ describe('Fishbowl World', () => {
       if (scenario === 'limited') {
         h.queueWakeResponses(Response.json({ code: 'TOWN_RATE_LIMITED', retry_after: 12 }, { status: 429 }));
       }
-      const reason = scenario === 'ended' ? `「半帆说书馆」${game}：这一局已经结束了`
+      const reason = scenario === 'ended' || scenario === 'result arrives' ? `「半帆说书馆」${game}：这一局已经结束了`
         : `第 3 轮走完了。「半帆说书馆」${scenario === 'other game' ? 'G0123456789' : game}：第 4 轮等你选：follow（顺着讲下去）。`;
       h.setSubmitResponse(body({ ok: true, receipt: { ok: true, state: 'done', reason } }));
       const answer = JSON.stringify({ action: 'none', world: { do: 'door_step', run: game, choice: 'follow' }, next_wake: 20 });
@@ -1074,14 +1074,30 @@ describe('Fishbowl World', () => {
         await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(2));
         expect(await h.invoke('overview', 'status', [])).toMatchObject({ doorWakeStatus: '已收到门后比赛回合。' });
       }
+      if (scenario === 'result arrives') {
+        const next = turn();
+        next.turn_id = 'ot_door_result';
+        next.packet.messages[1].content = JSON.stringify({ 主题镇: { 变了: ['半帆说书馆：本局第 2 名。'] } });
+        await h.deliverNextTurn(next);
+        await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(2));
+        const event = String(await h.push.mock.calls[1][0].render());
+        expect(event).toContain('本局第 2 名');
+        expect(event).toContain(`「变了」里是否有门后比赛 ${game} 的整局结果`);
+        expect(await h.invoke('overview', 'status', [])).toMatchObject({
+          doorWakeStatus: '已收到后续回合，查看小镇是否附上结算。',
+        });
+      }
       if (scenario === 'stopped') await h.world.stop();
       await vi.advanceTimersByTimeAsync(9_000);
       expect(calls()).toHaveLength(scenario === 'recent manual wake' ? 1 : 0);
       await vi.advanceTimersByTimeAsync(1_000);
-      const shouldPull = scenario === 'missing' || scenario === 'limited';
+      const shouldPull = scenario === 'missing' || scenario === 'limited' || scenario === 'ended';
       expect(calls()).toHaveLength(shouldPull || scenario === 'recent manual wake' ? 1 : 0);
       if (scenario === 'missing') expect(await h.invoke('overview', 'status', [])).toMatchObject({
         doorWakeStatus: '已请小镇补发比赛回合。', nextWakeMinutes: 20,
+      });
+      if (scenario === 'ended') expect(await h.invoke('overview', 'status', [])).toMatchObject({
+        doorWakeStatus: '已请小镇送一个后续回合，等待结算资料。',
       });
       await vi.advanceTimersByTimeAsync(52_000);
       expect(calls()).toHaveLength(scenario === 'recent manual wake' ? 2 : shouldPull ? 1 : 0);
