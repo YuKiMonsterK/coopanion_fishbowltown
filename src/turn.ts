@@ -32,6 +32,33 @@ export type Proposal = { kind: 'world'; world: ObjectData }
   | { kind: 'agency'; answer: ObjectData };
 export type Decision = { answer: string; fields?: ObjectData; proposal?: Proposal; notice?: string } | { error: string };
 
+export function isIslandScheduleTurn(turn: Turn): boolean {
+  const { isle } = turn.packet;
+  return turn.kind === 'agency' && record(isle) && record(isle.ask)
+    && (isle.ask.type === 'plan' || isle.ask.type === 'wake');
+}
+
+export function doorGameRun(turn: Turn): string | undefined {
+  if (turn.kind !== 'agency' || !Array.isArray(turn.packet.messages)) return;
+  for (const message of turn.packet.messages) {
+    if (!record(message) || message.role !== 'user' || typeof message.content !== 'string') continue;
+    for (const line of message.content.split(/\r?\n/u)) {
+      if (!line.includes('"等你回"')) continue;
+      let material: unknown;
+      try { material = JSON.parse(line); } catch { continue; }
+      if (!record(material)) continue;
+      const town = record(material['主题镇']) ? material['主题镇'] : material;
+      const pending = town['等你回'];
+      if (!Array.isArray(pending)) continue;
+      for (const item of pending) {
+        if (typeof item !== 'string') continue;
+        const match = /^[轮輪]到你\s*[:：]\s*\{\s*"run"\s*:\s*"(G[\da-f]+)"[^\r\n]*?"status"\s*:\s*"live"/iu.exec(item);
+        if (match) return match[1];
+      }
+    }
+  }
+}
+
 function hintedAnswerFields(turn: Turn): Set<string> {
   const hint = typeof turn.reply.hint === 'string' ? turn.reply.hint : '';
   const fields = new Set<string>();
@@ -79,7 +106,7 @@ export function validateAnswer(turn: Turn, raw: string, autoWakeMinutes?: number
   // are sent exactly as the model chose them. Town validates and executes them.
   if (turn.kind === 'agency') {
     const answer = { ...value };
-    if (autoWakeMinutes !== null && autoWakeMinutes !== undefined) {
+    if (autoWakeMinutes !== null && autoWakeMinutes !== undefined && !isIslandScheduleTurn(turn)) {
       answer.next_wake = Math.max(5, Math.min(480, Math.round(autoWakeMinutes)));
     }
     return {

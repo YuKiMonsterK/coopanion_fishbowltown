@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import packageInfo from '../package.json' with { type: 'json' };
 
 export const BASE = 'https://api.fishbowltown.com/town/api/outside/';
 export type ObjectData = Record<string, unknown>;
@@ -8,7 +9,8 @@ export function record(value: unknown): value is ObjectData {
 }
 
 export class TownError extends Error {
-  constructor(readonly status: number, readonly code: string, readonly retryMs: number, readonly reason?: string) {
+  constructor(readonly status: number, readonly code: string, readonly retryMs: number, readonly reason?: string,
+    readonly retryAfterSeconds?: number) {
     super('鱼缸请求失败');
   }
 }
@@ -27,7 +29,10 @@ export class Town {
     try {
       response = await this.transport(url, {
         method: body === undefined ? 'GET' : 'POST',
-        headers: { Authorization: 'Bearer ' + this.code, Accept: 'application/json', 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: 'Bearer ' + this.code, Accept: 'application/json', 'Content-Type': 'application/json',
+          'User-Agent': packageInfo.name + '/' + packageInfo.version,
+        },
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
         redirect: 'error',
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -40,10 +45,12 @@ export class Town {
     const code = record(value) && typeof (value.code ?? value.error) === 'string'
       ? String(value.code ?? value.error) : '';
     const reason = record(value) && typeof value.reason === 'string' ? value.reason.slice(0, 600) : undefined;
-    const retry = response.headers.get('Retry-After') ?? (record(value) ? value.retry_after : undefined);
+    const retry = (record(value) ? value.retry_after : undefined) ?? response.headers.get('Retry-After');
     const seconds = Number(retry);
-    const retryMs = seconds > 0 && Number.isFinite(seconds) ? Math.min(60_000, seconds * 1000) : 3_000;
-    throw new TownError(response.status, code, retryMs, reason);
+    const retryAfterSeconds = (typeof retry === 'number' || typeof retry === 'string') && seconds > 0
+      && Number.isFinite(seconds) ? seconds : undefined;
+    const retryMs = retryAfterSeconds === undefined ? 3_000 : Math.min(60_000, retryAfterSeconds * 1000);
+    throw new TownError(response.status, code, retryMs, reason, retryAfterSeconds);
   }
 }
 

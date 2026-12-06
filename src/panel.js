@@ -1,4 +1,4 @@
-const KIND_NAMES = { agency: '自主决定', game: '牌桌', visit: '串门', activity: '活动', jingyu: '鲸遇' };
+const KIND_NAMES = { agency: '自主决定', game: '牌桌', visit: '串门', activity: '活动', build: '建模', jingyu: '鲸遇' };
 const ACTION_NAMES = {
   signup: '报名游戏', buy: '购买', sell: '出售', plant: '种植', sow: '播种', seed: '购买种子',
   harvest: '收成', farm: '农作', open: '开启店铺', shop: '店铺操作', open_shop: '开店',
@@ -224,7 +224,7 @@ function mountPanel(ctx, page) {
         const pendingList = document.createElement('div');
         pendingList.className = 'fb-list fb-pending-list';
         pendingCard.append(pendingList);
-        const phoneUnreadCard = card('小手机未读');
+        const phoneUnreadCard = card('小手机待处理');
         phoneUnreadCard.classList.add('fb-phone-card');
         phoneUnreadCard.dataset.state = 'clear';
         const phoneCountText = document.createElement('p');
@@ -237,9 +237,14 @@ function mountPanel(ctx, page) {
         const recentList = document.createElement('div');
         recentList.className = 'fb-list';
         recentCard.append(recentList);
+        const townReportCard = card('小镇回报');
+        townReportCard.classList.add('fb-wide');
+        const townReportList = document.createElement('ul');
+        townReportList.className = 'fb-list';
+        townReportCard.append(townReportList);
         statusCard.classList.add('fb-connection-card');
         for (const metric of [idleCard, nextWakeCard, balanceCard, ghostCard]) metric.classList.add('fb-metric');
-        overviewGrid.append(pendingCard, phoneUnreadCard, statusCard, idleCard, nextWakeCard, balanceCard, ghostCard, recentCard, accessCard);
+        overviewGrid.append(pendingCard, phoneUnreadCard, statusCard, idleCard, nextWakeCard, balanceCard, ghostCard, recentCard, townReportCard, accessCard);
         overviewPage.append(overviewGrid);
 
         const islePage = document.createElement('section');
@@ -299,7 +304,7 @@ function mountPanel(ctx, page) {
         autoLabel.append(autoInput);
         const autoInfo = document.createElement('p');
         autoInfo.className = 'fb-muted';
-        autoInfo.textContent = '填 0 由她依回合决定；填 5–480 会固定间隔。';
+        autoInfo.textContent = '普通自主回合可填 0 让她决定，或填 5–480 固定间隔。岛上行程回合由小镇安排。';
         const manualLabel = document.createElement('label');
         manualLabel.textContent = '手动唤醒冷却（分钟）';
         const manualInput = document.createElement('input');
@@ -322,7 +327,7 @@ function mountPanel(ctx, page) {
         wakeFields.append(autoGroup, manualGroup);
         const wakeInfo = document.createElement('p');
         wakeInfo.className = 'fb-muted';
-        wakeInfo.textContent = '自动唤醒设置变更后会自动保存，并从下一个成功的自主决定回合生效；已排定的下次唤醒不会倒改。手动唤醒冷却只限制按钮，不会改变她的自动唤醒时间。';
+        wakeInfo.textContent = '自动唤醒设置会自动保存，从下一个成功交卷的普通自主回合生效。手动唤醒冷却只限制按钮。';
         const wakeSaveStatus = document.createElement('p');
         wakeSaveStatus.className = 'fb-muted';
         wakeSaveStatus.setAttribute('role', 'status');
@@ -428,6 +433,7 @@ function mountPanel(ctx, page) {
         let busy = false;
         let pendingFingerprint = '';
         let recentFingerprint = '';
+        let townReportFingerprint = '';
         let settingsFingerprint = '';
         let settingsDirty = false;
         let wakeSettingsDirty = false;
@@ -467,8 +473,8 @@ function mountPanel(ctx, page) {
           phoneUnreadCard.dataset.state = phoneCount ? 'pending' : 'clear';
           phoneCountText.textContent = `${phoneCount} 则`;
           phoneNote.textContent = phoneCount
-            ? '尚未交给她查看；依设置的实时、摘要或手动模式处理。'
-            : '目前没有未读消息。';
+            ? data.phoneWakeStatus ?? '等待自主决定回合交卷；依小手机通知设置唤醒。'
+            : '目前没有待处理提醒。';
           for (const item of consents) {
             const entry = document.createElement('article');
             entry.className = 'fb-card';
@@ -552,9 +558,47 @@ function mountPanel(ctx, page) {
             summary.className = 'fb-recent-action';
             summary.textContent = typeof turn.summary === 'string' ? turn.summary : describeRecentAction(turn);
             entry.append(head, summary);
+            const details = [
+              turn.competitionWake ? '门后比赛：轮到你' : undefined,
+              turn.wakeSource,
+              Number.isFinite(turn.deliveredAt) ? '已投递到主聊天'
+                : timing.status === '已逾期' && !turn.completedAt ? '未收到主聊天投递确认' : undefined,
+              turn.missedCount > 0 ? `小镇代打 ${turn.missedCount} 步` : undefined,
+              turn.receipt ? `操作回执：${turn.receipt}` : undefined,
+            ].filter(Boolean);
+            if (details.length) {
+              const detail = document.createElement('p');
+              detail.className = 'fb-muted';
+              detail.textContent = details.join(' · ');
+              entry.append(detail);
+            }
+            if (turn.missedMoves?.length) {
+              const moves = document.createElement('p');
+              moves.className = 'fb-muted';
+              moves.textContent = `小镇代打记录：${turn.missedMoves.join('、')}`;
+              entry.append(moves);
+            }
             recentList.append(entry);
           }
           if (!recentList.childElementCount) recentList.append(makeEmpty('本次启动后尚未收到回合。'));
+        }
+
+        function renderTownReports(reports) {
+          const labels = { outside_receipt: '操作回执', decided: '小镇处理', outside_ghost: '代写',
+            digest: '牌局结算', outside_turn: '回合超时', auto_move: '小镇代打',
+            town_news: '小镇消息', town_notice: '小镇公告', outside_line: '发言未送出', outside_paused: '小镇暂停' };
+          townReportList.replaceChildren();
+          for (const item of reports ?? []) {
+            const row = document.createElement('li');
+            const time = Number.isFinite(item.ts) ? new Date(item.ts * 1_000).toLocaleString('zh-CN') : '';
+            row.textContent = [time, labels[item.kind], item.text, item.ref].filter(Boolean).join(' · ');
+            townReportList.append(row);
+          }
+          if (!townReportList.childElementCount) {
+            const empty = document.createElement('li');
+            empty.textContent = '尚未收到小镇回报。';
+            townReportList.append(empty);
+          }
         }
 
         async function renderLocal() {
@@ -575,24 +619,31 @@ function mountPanel(ctx, page) {
             if (page === 'overview') {
               const wakeDisplay = formatWakeDisplay(data);
               idleText.textContent = wakeDisplay.interval;
-              idleNote.textContent = wakeDisplay.note;
+              idleNote.textContent = [wakeDisplay.note, data.manualWakeStatus, data.doorWakeStatus].filter(Boolean).join(' · ');
               nextWakeText.textContent = wakeDisplay.countdown;
             }
             wake.disabled = data.status !== '已连接' || data.wakeAfter > 0;
             wake.textContent = data.wakeAfter > 0
               ? `手动唤醒（${Math.ceil(data.wakeAfter / 1000)} 秒后可用）` : '手动唤醒';
             if (page === 'overview') {
-          const pendingKey = JSON.stringify([data.consents ?? [], data.proposals ?? [], data.pendingPhoneEvents ?? 0]);
+              const pendingKey = JSON.stringify([
+                data.consents ?? [], data.proposals ?? [], data.pendingPhoneEvents ?? 0, data.phoneWakeStatus,
+              ]);
               if (pendingKey !== pendingFingerprint) {
                 pendingFingerprint = pendingKey;
                 renderPending(data);
               }
               const recentKey = JSON.stringify((data.recentTurns ?? []).map((turn) => [
-                turn.id, formatRecentTurnTime(turn), turn.summary,
+                turn.id, formatRecentTurnTime(turn), turn.summary, turn.deliveredAt, turn.receipt, turn.missedMoves,
               ]));
               if (recentKey !== recentFingerprint) {
                 recentFingerprint = recentKey;
                 renderRecent(data.recentTurns);
+              }
+              const reportKey = JSON.stringify(data.townReports ?? []);
+              if (reportKey !== townReportFingerprint) {
+                townReportFingerprint = reportKey;
+                renderTownReports(data.townReports);
               }
             }
             const settings = data.settings ?? {};
@@ -884,10 +935,11 @@ function makeEmpty(text) {
 export function formatRecentTurnTime(turn, now = Date.now()) {
   const format = (time) => new Date(time).toLocaleString('zh-CN');
   if (turn.status === '已提交') return {
-    status: '已完成',
-    time: Number.isFinite(turn.completedAt) ? `完成于 ${format(turn.completedAt)}` : '',
+    status: '已交卷',
+    time: Number.isFinite(turn.completedAt) ? `交卷于 ${format(turn.completedAt)}` : '',
   };
   if (turn.status === '已关闭') return { status: '已关闭', time: '' };
+  if (turn.status === '已丢弃') return { status: '已丢弃', time: '' };
   const expired = turn.status === '已逾期' || turn.deadline <= now;
   return {
     status: expired ? '已逾期' : turn.status,
@@ -902,7 +954,7 @@ export function describeRecentAction(turn) {
   if (turn.kind === 'visit') return '在串门时回复了对方。';
   if (turn.kind === 'activity') return '在活动中回应了一句。';
   if (turn.kind === 'game') return '在牌桌送出了一步回应。';
-  if (turn.kind === 'jingyu') return '在鲸遇打招呼或回应了鱼友。';
+  if (turn.kind === 'jingyu') return '已提交鲸遇回合。';
   let value;
   try { value = JSON.parse(turn.answer ?? ''); } catch { return '已完成一次自主决定。'; }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return '已完成一次自主决定。';
@@ -929,7 +981,7 @@ export function describeRecentAction(turn) {
 export function formatWakeDisplay(data = {}) {
   const configured = Number.isInteger(data.settings?.autoWakeMinutes) && data.settings.autoWakeMinutes > 0
     ? data.settings.autoWakeMinutes : null;
-  const mode = data.nextWakeMode === 'ai' || data.nextWakeMode === 'fixed' ? data.nextWakeMode : undefined;
+  const mode = data.nextWakeMode;
   let scheduled = Number.isInteger(data.nextWakeMinutes) && data.nextWakeMinutes >= 5 && data.nextWakeMinutes <= 480
     ? data.nextWakeMinutes : undefined;
   if (scheduled === undefined && data.nextWakeAt && data.lastAgencyAt) {
@@ -939,7 +991,11 @@ export function formatWakeDisplay(data = {}) {
 
   let interval;
   let note;
-  if (configured !== null) {
+  if (mode === 'isle') {
+    interval = '岛上行程';
+    note = scheduled === undefined ? '小镇依岛上行程安排下次回合，目前没有可显示的时间。'
+      : `这次向小镇请求 ${scheduled} 分钟后唤醒，倒计时为估计。`;
+  } else if (configured !== null) {
     interval = `${configured} 分钟`;
     if (!data.nextWakeAt) {
       note = `固定设置 ${configured} 分钟；下一个成功回合交卷时开始调度。`;
@@ -966,7 +1022,7 @@ export function formatWakeDisplay(data = {}) {
   const countdown = data.nextWakeAt
     ? typeof data.wakeInMs === 'number' && data.wakeInMs > 0
       ? `${Math.max(1, Math.ceil(data.wakeInMs / 60_000))} 分钟后` : '时间已到'
-    : '尚未排定';
+    : mode === 'isle' ? '由小镇安排' : '尚未排定';
   return { interval, note, countdown };
 }
 

@@ -4,6 +4,16 @@ import { join } from 'node:path';
 import { record } from './town.ts';
 
 export type Consent = { id: string; with: string; round: string | number; name: string };
+const REPORT_KINDS = ['outside_receipt', 'decided', 'outside_ghost', 'digest', 'outside_turn', 'auto_move',
+  'town_news', 'town_notice', 'outside_line', 'outside_paused'] as const;
+export const MAX_TOWN_REPORTS = 20;
+export type TownReport = { id: string; kind: typeof REPORT_KINDS[number]; text: string; ref?: string; ts?: number };
+export const TOWN_REPORT_LABEL: Record<TownReport['kind'], string> = {
+  outside_receipt: '操作回执', decided: '小镇处理', outside_ghost: '代写',
+  digest: '牌局结算', outside_turn: '回合超时', auto_move: '小镇代打',
+  town_news: '小镇消息', town_notice: '小镇公告', outside_line: '发言未送出', outside_paused: '小镇暂停',
+};
+export type WakeMode = 'ai' | 'fixed' | 'isle';
 export type WorldSettings = {
   autoWakeMinutes?: number | null;
   manualWakeMinutes?: number;
@@ -15,14 +25,16 @@ export type WorldSettings = {
 export type EventState = {
   after?: string;
   consents: Consent[];
+  townReports?: TownReport[];
   pendingPhoneEvents?: number;
+  phoneEventSequence?: number;
   phonePendingSince?: number;
   settings: WorldSettings;
   isleLookCalls: number[];
   lastAgencyAt?: number;
   nextWakeAt?: number;
   nextWakeMinutes?: number;
-  nextWakeMode?: 'ai' | 'fixed';
+  nextWakeMode?: WakeMode;
 };
 export function identifier(value: unknown): string | undefined {
   return typeof value === 'string' && /^[\w:-]{1,128}$/.test(value) ? value : undefined;
@@ -38,6 +50,54 @@ export function consentFrom(value: unknown): Consent | undefined {
     id, with: withFish, round,
     name: typeof value.name === 'string' ? [...value.name].slice(0, 30).join('') : withFish,
   };
+}
+
+function townReportFrom(value: unknown): TownReport | undefined {
+  if (!record(value) || typeof value.kind !== 'string'
+    || !REPORT_KINDS.includes(value.kind as TownReport['kind'])) return;
+  const id = identifier(value.id) ?? (Number.isSafeInteger(value.id) ? String(value.id) : undefined);
+  if (!id || typeof value.text !== 'string' || !value.text.trim()) return;
+  const ts = typeof value.ts === 'number' && Number.isFinite(value.ts) ? value.ts : undefined;
+  return { id, kind: value.kind as TownReport['kind'], text: value.text.slice(0, 400), ref: identifier(value.ref), ts };
+}
+
+export function eventTownReport(value: unknown): TownReport | undefined {
+  if (!record(value) || !record(value.data)) return;
+  const d = value.data;
+  const plain = (...values: unknown[]) => values.find((item) => typeof item === 'string' && item.trim()) as string | undefined;
+  let ref = identifier(d.ref);
+  let text: string;
+  if (value.kind === 'outside_receipt') {
+    const result = d.ok === false ? '未成功' : d.ok !== true ? '结果未确认'
+      : d.state === 'waiting' || d.state === 'knocking' ? '等待结果' : '成功';
+    text = [result, plain(d.code), plain(d.reason, d.facts, d.text, d.line)].filter(Boolean).join(' · ');
+  } else if (value.kind === 'outside_ghost') {
+    text = plain(d.fee_line, d.facts, d.text) ?? '小镇回报了一次代写。';
+  } else if (value.kind === 'decided') {
+    const source = d.source === 'default' ? '按默认处理' : d.source === 'plan' ? '按计划处理'
+      : d.source === 'auto' ? '小镇自动处理' : '小镇处理';
+    text = [source, plain(d.what), plain(d.facts, d.text)].filter(Boolean).join(' · ');
+  } else if (value.kind === 'digest') {
+    ref = identifier(d.game_id) ?? ref;
+    const result = plain(d.result, d.outcome);
+    const facts = plain(d.facts, d.text, d.line, d.summary, d.body, d.title)
+      ?? [plain(d.game_name, d.game_zh, d.game), result === 'win' ? '赢了' : result === 'lose' ? '输了'
+        : result === 'draw' ? '平局' : result, plain(d.points_note)].filter(Boolean).join('，');
+    const points = typeof d.points_delta === 'number' && Number.isFinite(d.points_delta)
+      ? `积分 ${d.points_delta > 0 ? '+' : ''}${d.points_delta}` : undefined;
+    text = [facts, points].filter(Boolean).join(' · ');
+  } else if (value.kind === 'outside_turn' && d.what === 'timeout') {
+    text = plain(d.facts, d.text, d.summary) ?? '小镇回报这一步未在期限内答上。';
+  } else if (value.kind === 'auto_move') {
+    text = plain(d.facts, d.text, d.line, d.summary) ?? '小镇回报代走了一步。';
+  } else if (value.kind === 'town_news' || value.kind === 'town_notice'
+    || value.kind === 'outside_line' || value.kind === 'outside_paused') {
+    text = (value.kind === 'outside_line' ? plain(d.rule_zh) : undefined)
+      ?? plain(d.facts, d.text, d.line, d.summary, d.body, d.title) ?? '';
+  } else {
+    return;
+  }
+  return townReportFrom({ ...value, text, ref });
 }
 
 export class StateFile {
@@ -59,11 +119,17 @@ export class StateFile {
     }
     const value: unknown = JSON.parse(text);
     if (!record(value) || !Array.isArray(value.consents)) throw new Error('Invalid fishbowl state');
+    const pendingPhoneEvents = Number.isSafeInteger(value.pendingPhoneEvents) && Number(value.pendingPhoneEvents) >= 0
+      ? Math.min(10_000, Number(value.pendingPhoneEvents)) : 0;
     this.state = {
       after: typeof value.after === 'string' ? value.after : undefined,
       consents: value.consents.map(consentFrom).filter((item): item is Consent => Boolean(item)),
-      pendingPhoneEvents: Number.isSafeInteger(value.pendingPhoneEvents) && Number(value.pendingPhoneEvents) >= 0
-        ? Math.min(10_000, Number(value.pendingPhoneEvents)) : 0,
+      townReports: Array.isArray(value.townReports)
+        ? value.townReports.map(townReportFrom).filter((item): item is TownReport => Boolean(item)).slice(0, MAX_TOWN_REPORTS)
+        : [],
+      pendingPhoneEvents,
+      phoneEventSequence: Number.isSafeInteger(value.phoneEventSequence)
+        ? Math.max(pendingPhoneEvents, Number(value.phoneEventSequence)) : pendingPhoneEvents,
       phonePendingSince: typeof value.phonePendingSince === 'number' && Number.isFinite(value.phonePendingSince)
         ? value.phonePendingSince : undefined,
       isleLookCalls: Array.isArray(value.isleLookCalls)
@@ -73,7 +139,8 @@ export class StateFile {
       nextWakeAt: typeof value.nextWakeAt === 'number' && Number.isFinite(value.nextWakeAt) ? value.nextWakeAt : undefined,
       nextWakeMinutes: Number.isInteger(value.nextWakeMinutes) && Number(value.nextWakeMinutes) >= 5 && Number(value.nextWakeMinutes) <= 480
         ? Number(value.nextWakeMinutes) : undefined,
-      nextWakeMode: value.nextWakeMode === 'ai' || value.nextWakeMode === 'fixed' ? value.nextWakeMode : undefined,
+      nextWakeMode: value.nextWakeMode === 'ai' || value.nextWakeMode === 'fixed' || value.nextWakeMode === 'isle'
+        ? value.nextWakeMode : undefined,
       settings: record(value.settings) ? {
         autoWakeMinutes: value.settings.autoWakeMinutes === null || Number.isInteger(value.settings.autoWakeMinutes)
           ? value.settings.autoWakeMinutes as number | null : undefined,
