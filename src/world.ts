@@ -119,7 +119,7 @@ type Runtime = {
   jobs: Promise<void>[];
   stateReady: boolean;
   wakeAt: number;
-  phoneWakeAttemptAt: number;
+  nextAgencyRequestAt: number;
   manualWakeStatus?: string;
   manualWakeRetry?: Promise<void>;
   doorWake?: { game: string; result: boolean; timer: ReturnType<typeof setTimeout> };
@@ -440,7 +440,7 @@ export class FishbowlWorld implements World {
       stop: new AbortController(), api, host, state,
       turns: new Map(), proposals: new Map(), choices: new Set(), jobs: [],
       recentTurns: [], isleRulesRequests: new Map(), stateReady: true, wakeAt: 0, status: '正在连接', eventStatus: '',
-      phoneWakeAttemptAt: 0,
+      nextAgencyRequestAt: 0,
       lastAgencyAt: state.current.lastAgencyAt, nextWakeAt: state.current.nextWakeAt,
       nextWakeMinutes: state.current.nextWakeMinutes, nextWakeMode: state.current.nextWakeMode,
       isleLookCalls: [...state.current.isleLookCalls],
@@ -910,15 +910,17 @@ export class FishbowlWorld implements World {
     if (run.doorWake?.game === game && run.doorWake.result === result) return;
     this.cancelDoorWake(run);
     const wait = Math.max(DOOR_WAKE_GRACE, playerWait + (waitingForPlayers ? AGENCY_RETRY_MARGIN : 0),
-      run.phoneWakeAttemptAt + AGENCY_MIN_GAP + AGENCY_RETRY_MARGIN - Date.now());
+      run.nextAgencyRequestAt + AGENCY_RETRY_MARGIN - Date.now());
     const waiting = result ? '比赛已结束，等待结算。' : rejectedChoice ? '小镇已收卷但拒绝了选项，等待新回合。'
       : waitingForPlayers ? '已选好，等待其他鱼出手。' : `第 ${next?.[2]} 轮等你选。`;
     run.doorWakeStatus = `${waiting}若 ${Math.ceil(wait / 1000)} 秒内没有新回合，会请小镇再叫一次。`;
     const pending = { game, result, timer: setTimeout(async () => {
-      if (run.stop.signal.aborted) return;
-      run.phoneWakeAttemptAt = Date.now();
       try {
-        const result = await run.api.request('agency', run.stop.signal, {}, 10_000);
+        while (run.nextAgencyRequestAt > Date.now() && run.doorWake === pending && !run.stop.signal.aborted) {
+          await pause(run.nextAgencyRequestAt - Date.now(), run.stop.signal);
+        }
+        if (run.doorWake !== pending || run.stop.signal.aborted) return;
+        const result = await this.requestAgency(run);
         if (run.doorWake !== pending) return;
         run.doorWakeStatus = result.ok === false ? '小镇未接受比赛补请。'
           : pending.result ? '已请小镇送一个后续回合，等待结算资料。' : '已请小镇补发比赛回合。';
@@ -929,44 +931,60 @@ export class FishbowlWorld implements World {
       } finally {
         if (run.doorWake === pending) run.doorWake = undefined;
       }
-    }, wait) };
+    }, Math.min(wait, 2_147_483_647)) };
     run.doorWake = pending;
   }
 
   private async wake(run: Runtime) {
     if (run.manualWakeRetry) return { message: run.manualWakeStatus };
     if (run.wakeAt > Date.now()) return { message: '请等待手动唤醒冷却结束。' };
+    if (run.nextAgencyRequestAt > Date.now()) {
+      return { message: `请等待 ${Math.ceil((run.nextAgencyRequestAt - Date.now()) / 1000)} 秒再唤醒。` };
+    }
     this.cancelDoorWake(run, '改由主人手动请求唤醒。');
     const cooldown = Math.max(5, Math.min(60, Math.round(run.state.current.settings.manualWakeMinutes ?? 5))) * 60_000;
     run.wakeAt = Date.now() + cooldown;
-    run.phoneWakeAttemptAt = Date.now();
     return this.requestManualWake(run, cooldown, true);
+  }
+
+  private async requestAgency(run: Runtime): Promise<ObjectData> {
+    run.nextAgencyRequestAt = Date.now() + AGENCY_MIN_GAP;
+    try {
+      return await run.api.request('agency', run.stop.signal, {}, 10_000);
+    } catch (error) {
+      if (error instanceof TownError && (error.status === 429 || error.code === 'TOWN_RATE_LIMITED'
+        || error.code === 'TOWN_RESTARTING')) {
+        run.nextAgencyRequestAt = Math.max(run.nextAgencyRequestAt, Date.now() + retryWait(error, 1));
+      }
+      throw error;
+    }
   }
 
   private async requestManualWake(run: Runtime, cooldown: number, canRetry: boolean): Promise<{ message: string }> {
     try {
-      const response = await run.api.request('agency', run.stop.signal, {}, 10_000);
+      const response = await this.requestAgency(run);
       run.manualWakeStatus = response.ok === false ? '小镇未接受手动唤醒请求' : '小镇已接受手动唤醒请求';
       return { message: response.ok === false ? '小镇未接受唤醒请求。' : '已请小镇让她醒来。' };
     } catch (error) {
-      if (!run.stop.signal.aborted && error instanceof TownError && (error.status === 429 || error.code === 'TOWN_RATE_LIMITED')) {
+      if (!run.stop.signal.aborted && error instanceof TownError && (error.status === 429
+        || error.code === 'TOWN_RATE_LIMITED' || error.code === 'TOWN_RESTARTING')) {
         const wait = error.retryAfterSeconds;
+        const reason = error.code === 'TOWN_RESTARTING' ? '小镇正在重启' : '小镇限流';
         if (wait !== undefined) {
-          const delay = Math.ceil(wait * 1000) + AGENCY_RETRY_MARGIN;
-          if (delay <= 2_147_483_647) run.wakeAt = Math.max(run.wakeAt, Date.now() + delay);
-          if (canRetry && delay <= 2_147_483_647) {
-            run.manualWakeStatus = `小镇限流，要求等 ${Math.ceil(wait)} 秒。扩展会自动再请一次。`;
+          const delay = Math.max(run.nextAgencyRequestAt - Date.now(), Math.ceil(wait * 1000)) + AGENCY_RETRY_MARGIN;
+          run.wakeAt = Math.max(run.wakeAt, Date.now() + delay);
+          if (canRetry) {
+            run.manualWakeStatus = `${reason}，要求等 ${Math.ceil(wait)} 秒。扩展会自动再请一次。`;
             run.manualWakeRetry = pause(delay, run.stop.signal).then(async () => {
               if (run.stop.signal.aborted) return;
               run.wakeAt = Date.now() + cooldown;
-              run.phoneWakeAttemptAt = Date.now();
               await this.requestManualWake(run, cooldown, false);
             }).finally(() => { run.manualWakeRetry = undefined; });
             return { message: run.manualWakeStatus };
           }
         }
-        run.manualWakeStatus = wait === undefined ? '小镇暂时限制唤醒请求。'
-          : `小镇暂时限制唤醒请求，要求等 ${Math.ceil(wait)} 秒。`;
+        run.manualWakeStatus = wait === undefined ? `${reason}，请稍后再试。`
+          : `${error.code === 'TOWN_RESTARTING' ? reason : '小镇暂时限制唤醒请求'}，要求等 ${Math.ceil(wait)} 秒。`;
         return { message: run.manualWakeStatus };
       }
       run.manualWakeStatus = '尚未确认手动唤醒请求';
@@ -984,10 +1002,9 @@ export class FishbowlWorld implements World {
       && turn.deadline > now && turn.phoneThrough === state.phoneEventSequence)) return;
     const since = state.phonePendingSince ?? now;
     if (mode === 'digest' && now - since < (state.settings.phoneDigestMinutes ?? 5) * 60_000) return;
-    if (now - run.phoneWakeAttemptAt < AGENCY_MIN_GAP) return;
-    run.phoneWakeAttemptAt = now;
+    if (now < run.nextAgencyRequestAt) return;
     try {
-      const response = await run.api.request('agency', run.stop.signal, {}, 10_000);
+      const response = await this.requestAgency(run);
       if (response.ok === false) {
         run.phoneWakeStatus = '小镇未接受小手机唤醒，消息仍待处理。';
         return;
