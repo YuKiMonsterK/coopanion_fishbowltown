@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
 import { albumText, gameRecordText, historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
-import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
+import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, TOWN_REPORT_LABEL, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
 import { doorGameRun, isIslandScheduleTurn, parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
 
@@ -59,14 +59,14 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
 const JINGYU_SECTIONS = ['feed', 'messages', 'people', 'me', 'all'];
 export const RECORDS: Omit<ToolDef, 'handler'> = {
   name: ID + '_records',
-  description: '主人问起或你需核对小镇资料时，只读查询鲸遇、最近回执、店账、花费、串门、战绩、相册清单或岛上近况。查询不会发消息、唤醒或提交动作。',
+  description: '主人问起或你需核对小镇资料时，只读查询鲸遇、最近回执、店账、花费、串门、战绩、小镇回报、相册清单或岛上近况。查询不会发消息、唤醒或提交动作。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
-      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits', 'record', 'album', 'status'] },
+      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits', 'record', 'reports', 'album', 'status'] },
       section: { type: 'string', enum: JINGYU_SECTIONS, description: '仅鲸遇：默认 feed（动态）。messages 查消息，people 查可以认识的鱼，me 查自己的资料，all 查全部。' },
-      limit: { type: 'integer', minimum: 1, maximum: 50, description: '仅 kind=receipts 或未填写 visit_id 的 kind=visits 使用，默认 10 笔。其他查询（包括鲸遇）省略。' },
+      limit: { type: 'integer', minimum: 1, maximum: 50, description: '用于 receipts、reports 或未填写 visit_id 的 visits，默认 10 笔。reports 最多保留 20 笔。其他查询省略。' },
       spot: { type: 'string', minLength: 1, maxLength: 80, description: '仅店账：填她自己店的店号，省略由小镇选店。' },
       visit_id: { type: 'string', minLength: 1, maxLength: 128, description: '仅串门：填列表返回的编号可查那一次的对话；省略则查最近串门列表。' },
     },
@@ -278,6 +278,10 @@ function recentReceiptLine(receipt: ObjectData, api: Town): string {
     amount === undefined ? (receipt.piggy_known === false ? '余额未知' : undefined)
       : `余额：${amount} 元${receipt.piggy_stale === true || receipt.piggy_known === false ? '（上次读取）' : ''}`,
   ].filter(Boolean).join(' · ').slice(0, 420);
+}
+
+function townReportLine(report: TownReport): string {
+  return [historyTimestamp(report.ts), TOWN_REPORT_LABEL[report.kind], report.text, report.ref].filter(Boolean).join(' · ');
 }
 
 function shopBookText(data: ObjectData): string | undefined {
@@ -1047,11 +1051,16 @@ export class FishbowlWorld implements World {
       || (kind !== 'visits' && visitId !== undefined)) {
       return fail('查询参数和资料类型不符。');
     }
-    if (limit !== undefined && kind !== 'receipts' && (kind !== 'visits' || visitId !== undefined)) {
-      return fail('limit 仅适用于最近回执或串门列表，请省略 limit 后再查询。');
+    if (limit !== undefined && kind !== 'receipts' && kind !== 'reports' && (kind !== 'visits' || visitId !== undefined)) {
+      return fail('limit 仅适用于最近回执、小镇回报或串门列表，请省略 limit 后再查询。');
     }
     if (limit !== undefined && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50)) {
       return fail('查询笔数必须是 1 到 50 的整数。');
+    }
+    if (kind === 'reports') {
+      const lines = (run.state.current.townReports ?? []).slice(0, Number(limit ?? 10)).map(townReportLine);
+      return { text: lines.length ? run.api.redact(['已同步的小镇回报：', ...lines.map((line) => '- ' + line)].join('\n'))
+        : '扩展尚未同步到小镇回报。' };
     }
 
     let route: string;
@@ -1080,7 +1089,7 @@ export class FishbowlWorld implements World {
     } else if (kind === 'album') {
       route = 'album?limit=30';
     } else {
-      return fail('请选择鲸遇、最近回执、店账、花费、串门、战绩、相册或岛上近况。');
+      return fail('请选择鲸遇、最近回执、店账、花费、串门、战绩、小镇回报、相册或岛上近况。');
     }
 
     try {
@@ -1102,7 +1111,9 @@ export class FishbowlWorld implements World {
         text = townStatusText(data);
       } else if (kind === 'record') {
         const receipts = Array.isArray(data.recent_receipts) ? data.recent_receipts.filter(record).slice(0, 3) : [];
+        const digests = (run.state.current.townReports ?? []).filter((report) => report.kind === 'digest').slice(0, 3);
         text = [gameRecordText(data),
+          ...(digests.length ? ['已同步的牌局结算（小镇事件）：', ...digests.map((item) => '- ' + townReportLine(item))] : []),
           ...(receipts.length ? ['近期操作回执（另列）：', ...receipts.map((item) => '- ' + recentReceiptLine(item, run.api))] : []),
         ].filter(Boolean).join('\n') || undefined;
       } else if (kind === 'album') {

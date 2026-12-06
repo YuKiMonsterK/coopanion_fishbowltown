@@ -584,7 +584,8 @@ function mountPanel(ctx, page) {
         }
 
         function renderTownReports(reports) {
-          const labels = { outside_receipt: '操作回执', decided: '小镇处理', outside_ghost: '代写' };
+          const labels = { outside_receipt: '操作回执', decided: '小镇处理', outside_ghost: '代写',
+            digest: '牌局结算', outside_turn: '回合超时', auto_move: '小镇代打' };
           townReportList.replaceChildren();
           for (const item of reports ?? []) {
             const row = document.createElement('li');

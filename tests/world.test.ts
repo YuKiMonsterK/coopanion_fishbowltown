@@ -639,6 +639,37 @@ describe('Fishbowl World', () => {
     expect(h.push).toHaveBeenCalledTimes(1);
   });
 
+  it('makes official settlement and timeout events available through the local report and record tools', async () => {
+    const h = harness(turn('game'));
+    h.setEvents([
+      { id: 43, kind: 'outside_turn', ts: 10, data: { what: 'timeout', ref: 'G_test', facts: '超时后按默认走了一步' } },
+      { id: 44, kind: 'auto_move', ts: 11, data: { ref: 'G_test', text: '代打：过牌' } },
+      { id: 45, kind: 'digest', ts: 12, data: { game_id: 'G_test', game_zh: '斗地主', result: 'win', points_delta: 2 } },
+      { id: 46, kind: 'outside_turn', ts: 13, data: { what: 'benched', facts: '暂停' } },
+    ]);
+    await h.world.start(h.host);
+    await vi.waitFor(async () => expect(await h.invoke('overview', 'status', [])).toMatchObject({
+      townReports: [
+        { kind: 'digest', ref: 'G_test', text: '斗地主，赢了 · 积分 +2' },
+        { kind: 'auto_move', ref: 'G_test', text: '代打：过牌' },
+        { kind: 'outside_turn', ref: 'G_test', text: '超时后按默认走了一步' },
+      ],
+    }));
+    const read = h.world.tools().find((item) => item.name === 'fishbowltown_records')!.handler;
+    const before = h.requests.length;
+    expect(await read({ kind: 'reports', limit: 3 }, call)).toMatchObject({
+      text: expect.stringMatching(/牌局结算.*赢了[\s\S]*小镇代打.*过牌[\s\S]*回合超时/),
+    });
+    expect(h.requests).toHaveLength(before);
+    const records = await read({ kind: 'record' }, call);
+    expect(records).toMatchObject({ text: expect.stringMatching(/已同步的牌局结算.*\n.*斗地主，赢了/) });
+    expect(records).toMatchObject({ text: expect.stringContaining('近期操作回执') });
+    const persisted = new StateFile(scratchDir, CODE);
+    await persisted.load();
+    expect(persisted.current.townReports?.map(({ kind }) => kind)).toEqual(['digest', 'auto_move', 'outside_turn']);
+    expect(h.push).toHaveBeenCalledTimes(1);
+  });
+
   it('preserves the page named in the Town receipt', async () => {
     const h = harness();
     h.setSubmitResponse(body({ ok: true, receipt: { fields: [{
