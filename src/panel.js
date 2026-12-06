@@ -275,7 +275,39 @@ function mountPanel(ctx, page) {
         isleInfo.append(isleStatus, isleUpdated, personalGrid);
         isleContent.append(islePortrait, isleInfo);
         isleCard.append(isleContent);
-        isleGrid.append(isleCard);
+        const shopCard = card('开店与店账');
+        shopCard.classList.add('fb-wide');
+        const shopProgress = document.createElement('button');
+        shopProgress.type = 'button';
+        shopProgress.textContent = '查指南';
+        const shopGuide = document.createElement('select');
+        for (const [verb, title] of [['开店', '我的开店进度'], ['开店 拿楼', '拿楼与租铺'], ['开店 装修', '装修'],
+          ['开店 开张', '登记开张'], ['开店全文', '完整开店指南']]) {
+          shopGuide.add(new Option(title, verb));
+        }
+        const shopGuideLabel = document.createElement('label');
+        shopGuideLabel.textContent = '开店指南';
+        shopGuideLabel.append(shopGuide);
+        const shopSpot = document.createElement('input');
+        shopSpot.type = 'text';
+        shopSpot.maxLength = 80;
+        const shopChoices = document.createElement('datalist');
+        shopChoices.id = 'fb-shop-book-choices';
+        shopSpot.setAttribute('list', shopChoices.id);
+        const shopLabel = document.createElement('label');
+        shopLabel.textContent = '店号（可留空）';
+        shopLabel.append(shopSpot);
+        const shopBook = document.createElement('button');
+        shopBook.type = 'button';
+        shopBook.textContent = '查店账';
+        const shopControls = document.createElement('div');
+        shopControls.className = 'fb-settings-fields';
+        shopControls.append(shopGuideLabel, shopProgress, shopLabel, shopBook);
+        const shopResult = document.createElement('pre');
+        shopResult.setAttribute('aria-live', 'polite');
+        shopResult.hidden = true;
+        shopCard.append(shopControls, shopChoices, shopResult);
+        isleGrid.append(isleCard, shopCard);
         islePage.append(isleGrid);
 
         const settingsPage = document.createElement('section');
@@ -462,6 +494,30 @@ function mountPanel(ctx, page) {
           }
         }
 
+        async function readShop(method, args = []) {
+          shopProgress.disabled = shopBook.disabled = true;
+          shopResult.hidden = false;
+          shopResult.textContent = '正在查询小镇…';
+          try {
+            const result = await ctx.invoke(method, args);
+            if (ctx.signal.aborted) return;
+            shopResult.textContent = result?.text ?? result?.message ?? '小镇未返回资料。';
+            if (Array.isArray(result?.shops)) {
+              shopChoices.replaceChildren(...result.shops.map((shop) =>
+                new Option(shop.name + (shop.closed ? '（已关店）' : ''), shop.spot)));
+            }
+          } catch {
+            if (!ctx.signal.aborted) shopResult.textContent = '暂时无法查询，请稍后再试。';
+          } finally {
+            if (!ctx.signal.aborted) shopProgress.disabled = shopBook.disabled = false;
+          }
+        }
+        shopProgress.addEventListener('click', () => { void readShop('shopProgress', [shopGuide.value]); }, { signal: ctx.signal });
+        shopBook.addEventListener('click', () => {
+          const spot = shopSpot.value.trim();
+          void readShop('shopBook', spot ? [spot] : []);
+        }, { signal: ctx.signal });
+
         function renderPending(data) {
           pendingList.replaceChildren();
           const consents = data.consents ?? [];
@@ -559,7 +615,7 @@ function mountPanel(ctx, page) {
             summary.textContent = typeof turn.summary === 'string' ? turn.summary : describeRecentAction(turn);
             entry.append(head, summary);
             const details = [
-              turn.competitionWake ? '门后比赛：轮到你' : undefined,
+              turn.competitionWake ? (turn.doorChoicePending ? '门后比赛：轮到你' : '门后比赛通知') : undefined,
               turn.wakeSource,
               Number.isFinite(turn.deliveredAt) ? '已投递到主聊天'
                 : timing.status === '已逾期' && !turn.completedAt ? '未收到主聊天投递确认' : undefined,

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { record } from './town.ts';
+import { record, townReceiptStatus } from './town.ts';
 
 export type Consent = { id: string; with: string; round: string | number; name: string };
 const REPORT_KINDS = ['outside_receipt', 'decided', 'outside_ghost', 'digest', 'outside_turn', 'auto_move',
@@ -68,8 +68,8 @@ export function eventTownReport(value: unknown): TownReport | undefined {
   let ref = identifier(d.ref);
   let text: string;
   if (value.kind === 'outside_receipt') {
-    const result = d.ok === false ? '未成功' : d.ok !== true ? '结果未确认'
-      : d.state === 'waiting' || d.state === 'knocking' ? '等待结果' : '成功';
+    const status = townReceiptStatus(d);
+    const result = status === '等待结果' && d.code === 'quoted' ? '已报价，等待确认' : status;
     text = [result, plain(d.code), plain(d.reason, d.facts, d.text, d.line)].filter(Boolean).join(' · ');
   } else if (value.kind === 'outside_ghost') {
     text = plain(d.fee_line, d.facts, d.text) ?? '小镇回报了一次代写。';

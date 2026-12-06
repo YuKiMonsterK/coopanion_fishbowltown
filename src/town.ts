@@ -8,6 +8,15 @@ export function record(value: unknown): value is ObjectData {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export function townReceiptStatus(receipt: ObjectData | undefined): '未成功' | '结果未确认' | '等待结果' | '成功' | '已回报' {
+  if (receipt?.ok === false) return '未成功';
+  if (receipt?.ok !== true) return '结果未确认';
+  if (receipt.state === 'waiting' || receipt.state === 'knocking' || receipt.code === 'queued' || receipt.code === 'quoted') {
+    return '等待结果';
+  }
+  return receipt.state === 'done' ? '成功' : '已回报';
+}
+
 export class TownError extends Error {
   constructor(readonly status: number, readonly code: string, readonly retryMs: number, readonly reason?: string,
     readonly retryAfterSeconds?: number) {
