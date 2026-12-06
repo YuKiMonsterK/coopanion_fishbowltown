@@ -89,7 +89,8 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       ok: true, state: 'waiting', who: '小鱼', spent_yuan: '0.00', piggy_yuan: '1.00', piggy_stale: true,
     }, { ok: false, code: 'REFUSED' }] });
     if (route === 'isle/shop/book') return body({
-      spot: 's_shop', name: '她的店', shops: [{ spot: 's_shop' }], lines: ['今天卖了 2 件'], alerts: [{ text: '库存偏低' }],
+      spot: 's_shop', name: '她的店', shops: [{ spot: 's_shop' }, { spot: 's_previous', name: '旧店', state: 'closed' }],
+      lines: ['今天卖了 2 件'], alerts: [{ text: '库存偏低' }],
     });
     if (route.startsWith('isle/shop/book?')) return Response.json({ code: 'none' }, { status: 404 });
     if (route === 'spending') return body({
@@ -177,7 +178,9 @@ describe('Fishbowl World', () => {
     expect(receipts).toMatchObject({ text: expect.stringContaining('状态：waiting') });
     expect(receipts).toMatchObject({ text: expect.stringContaining('代码：REFUSED') });
     expect(receipts).toMatchObject({ text: expect.stringContaining('1.00 元（上次读取）') });
-    expect(await read({ kind: 'shop' }, call)).toMatchObject({ text: expect.stringContaining('库存偏低') });
+    expect(await read({ kind: 'shop' }, call)).toMatchObject({
+      text: expect.stringMatching(/她的店 · s_shop[\s\S]*库存偏低[\s\S]*旧店（s_previous） · 已关店/),
+    });
     expect(await read({ kind: 'shop', spot: 's_test&limit=50' }, call)).toMatchObject({ failed: true });
     expect(await read({ kind: 'jingyu', limit: 20 }, call)).toMatchObject({
       failed: true, text: expect.stringContaining('请省略 limit'),
@@ -1227,6 +1230,35 @@ describe('Fishbowl World', () => {
     expect(String(await h.push.mock.calls[0][0].render())).toContain('〔扩展当前唤醒设置〕固定每 30 分钟');
     await h.invoke('settings', 'saveSettings', [{ autoWakeMinutes: 0 }]);
     expect(String(await h.push.mock.calls[0][0].render())).toContain('〔扩展当前唤醒设置〕由她依回合决定');
+  });
+
+  it('uses the native shop-program limits for long programs without widening ordinary agency answers', async () => {
+    const value = turn();
+    value.packet.reply.max_chars = 300;
+    Object.assign(value.packet.reply, { code_max_chars: 16_000 });
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const read = h.world.tools().find((item) => item.name === 'fishbowltown_look')!.handler;
+    expect(await read({ turn_id: value.turn_id, topic: '怎么做', verb: '开店 开张' }, call)).toMatchObject({
+      text: expect.stringMatching(/code \/ rules.*16000.*24000/),
+    });
+    expect(h.requests.some(({ url }) => url.endsWith('/turns/ot_synthetic'))).toBe(false);
+    const submit = h.world.tools()[0].handler;
+    const answer = (code: string) => JSON.stringify({ action: 'none', world: { do: 'open', mode: 'own', lot: 'L-1001', code } });
+    expect(await submit({ turn_id: value.turn_id, answer: JSON.stringify({ action: 'none', note: 'x'.repeat(350) }) }, call))
+      .toMatchObject({ failed: true, text: expect.stringContaining('答案超长') });
+    expect(await submit({ turn_id: value.turn_id, answer: answer('x'.repeat(16_001)) }, call))
+      .toMatchObject({ failed: true, text: expect.stringContaining('程序太长了') });
+    const payload = answer('x'.repeat(6_000));
+    h.setSubmitResponse(body({ ok: true, receipt_pending: true }));
+    expect(await submit({ turn_id: value.turn_id, answer: payload }, call)).toContain('操作回执待送达');
+    const writes = h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'));
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(String(writes[0].init?.body)).answer).toBe(payload);
+    expect(await h.invoke('overview', 'status', [])).toMatchObject({
+      recentTurns: [{ status: '已提交', receipt: '等待结果' }],
+    });
   });
 
   it('never submits a late response', async () => {

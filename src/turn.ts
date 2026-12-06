@@ -38,6 +38,26 @@ export function isIslandScheduleTurn(turn: Turn): boolean {
     && (isle.ask.type === 'plan' || isle.ask.type === 'wake');
 }
 
+export function shopProgramLimits(turn: Turn): { code: number; total: number } | undefined {
+  const code = turn.reply.code_max_chars;
+  if (turn.kind === 'agency' && typeof code === 'number' && Number.isSafeInteger(code) && code > 0) {
+    return { code, total: Math.max(24_000, code) };
+  }
+}
+
+function islandProgramLength(value: ObjectData): number {
+  if (!record(value.world)) return 0;
+  const pending: object[] = [value.world];
+  let longest = 0;
+  while (pending.length) {
+    for (const [key, item] of Object.entries(pending.pop()!)) {
+      if (typeof item === 'string' && (key === 'code' || key === 'rules')) longest = Math.max(longest, [...item].length);
+      else if (item && typeof item === 'object') pending.push(item);
+    }
+  }
+  return longest;
+}
+
 export function doorGameRun(turn: Turn): string | undefined {
   if (turn.kind !== 'agency' || !Array.isArray(turn.packet.messages)) return;
   for (const message of turn.packet.messages) {
@@ -93,8 +113,11 @@ function gameChoiceError(packet: ObjectData, answer: ObjectData): string | undef
  * the Town endpoint, whose response is returned to the model.
  */
 export function validateAnswer(turn: Turn, raw: string, autoWakeMinutes?: number | null, suppliedFields?: ObjectData): Decision {
-  if (!raw.trim() || [...raw].length > turn.max) return { error: '答案超长或没有内容。' };
+  const length = [...raw].length;
+  const limits = shopProgramLimits(turn);
+  if (!raw.trim() || (length > turn.max && !limits)) return { error: '答案超长或没有内容。' };
   if (turn.reply.format === 'text') {
+    if (length > turn.max) return { error: '答案超长或没有内容。' };
     return { answer: raw, ...(suppliedFields && Object.keys(suppliedFields).length ? { fields: suppliedFields } : {}) };
   }
 
@@ -109,8 +132,15 @@ export function validateAnswer(turn: Turn, raw: string, autoWakeMinutes?: number
     if (autoWakeMinutes !== null && autoWakeMinutes !== undefined && !isIslandScheduleTurn(turn)) {
       answer.next_wake = Math.max(5, Math.min(480, Math.round(autoWakeMinutes)));
     }
+    const payload = JSON.stringify(answer);
+    const programLength = limits ? islandProgramLength(answer) : 0;
+    if (limits && programLength) {
+      if (programLength > limits.code) return { error: `程序太长了：现在 ${programLength} 字，最多 ${limits.code} 字。` };
+      const total = [...payload].length;
+      if (total > limits.total) return { error: `回答太长了：现在 ${total} 字，最多 ${limits.total} 字。` };
+    } else if (length > turn.max) return { error: '答案超长或没有内容。' };
     return {
-      answer: JSON.stringify(answer),
+      answer: payload,
       ...(suppliedFields && Object.keys(suppliedFields).length ? { fields: suppliedFields } : {}),
     };
   }

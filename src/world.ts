@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
 import { albumText, gameRecordText, historyTimestamp, roomGiftText, spendingText, townStatusText, visitDialogueText, visitsText, weekText } from './history.ts';
 import { eventConsent, eventTownReport, identifier, MAX_TOWN_REPORTS, StateFile, TOWN_REPORT_LABEL, type Consent, type TownReport, type WakeMode, type WorldSettings } from './state.ts';
-import { doorGameRun, isIslandScheduleTurn, parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
+import { doorGameRun, isIslandScheduleTurn, parseTurn, shopProgramLimits, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
 
 const ID = 'fishbowltown';
@@ -41,7 +41,7 @@ export const SUBMIT: Omit<ToolDef, 'handler'> = {
   },
 };
 export const LOOK: Omit<ToolDef, 'handler'> = {
-  name: ID + '_look', description: '只读查询岛上信息。查现在能玩的店或牌桌用 topic「玩的」，可用 near 找附近；旧镇官方桌已关闭。当前自主回合可带 turn_id 查询。默认查「我的」；查「样子」要填 spot（店号、地号、楼号或地名）。',
+  name: ID + '_look', description: '只读查询岛上信息。开店查 topic「怎么做」、verb「开店」看进度；「开店 拿楼」查一步，「开店全文」看全篇。查能玩的店或牌桌用「玩的」。当前自主回合可带 turn_id 查询。默认查「我的」；查「样子」要填 spot。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
@@ -51,7 +51,7 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
       spot: { type: 'string', minLength: 1, maxLength: 60, description: '店号、地号、楼号或地名。查询「样子」时必须填写；「我的店」也可用。' },
       near: { type: 'string', minLength: 1, maxLength: 60, description: '查某处附近的地图、地、楼、铺位、店或田，填地名或编号。' },
       good: { type: 'string', minLength: 1, maxLength: 60, description: '查价格时填写小镇提供的货号。' },
-      verb: { type: 'string', maxLength: 80 },
+      verb: { type: 'string', maxLength: 80, description: '查「怎么做」时填动作或指南的步骤名，例如「开店 装修」「开店全文」「shop」。' },
       filter: { type: 'string', maxLength: 80 },
       page: { type: 'integer', minimum: 1, maximum: 100 },
       more: { type: 'string', maxLength: 2000, description: '小镇指南列出的其他筛选，填 JSON 对象字串。单独填写的参数优先。' },
@@ -297,15 +297,18 @@ function shopBookText(data: ObjectData): string | undefined {
     ? data.alerts.map((alert) => record(alert) ? alert.text : alert) : undefined);
   const shops = Array.isArray(data.shops) ? data.shops.filter(record) : [];
   if (Array.isArray(data.shops) && data.shops.length === 0) {
-    return typeof data.text === 'string' && data.text.trim() ? data.text : '小镇记录中，她名下目前没有店。';
+    const notice = typeof data.text === 'string' && data.text.trim() ? data.text : '小镇记录中，她名下目前没有店。';
+    return notice + '\n要确认开店进度，用 fishbowltown_look 查「怎么做」、verb 填「开店」。';
   }
   const title = typeof data.name === 'string' ? data.name : data.spot;
   const otherShops = shops.filter((shop) => typeof shop.spot === 'string' && shop.spot !== data.spot)
-    .slice(0, 10).map((shop) => `- ${typeof shop.name === 'string' ? shop.name : shop.spot}（${shop.spot}）`);
+    .slice(0, 10).map((shop) => `- ${typeof shop.name === 'string' ? shop.name : shop.spot}（${shop.spot}）${shop.state === 'closed' ? ' · 已关店' : ''}`);
   if (!summary.length && !alerts.length && !otherShops.length && typeof title !== 'string') return;
   return [
-    typeof title === 'string' ? `店账：${title}` : '店账',
-    ...summary,
+    [typeof title === 'string' ? `店账：${title}` : '店账',
+      typeof data.spot === 'string' && data.spot !== title ? data.spot : undefined,
+      data.state === 'closed' ? '已关店' : undefined].filter(Boolean).join(' · '),
+    ...(summary.length ? summary : ['小镇还没提供这家店的账目。']),
     ...(alerts.length ? ['要留意：', ...alerts] : []),
     ...(otherShops.length ? ['其他店：', ...otherShops] : []),
   ].join('\n');
@@ -701,11 +704,12 @@ export class FishbowlWorld implements World {
           this.setRecentTurnStatus(run, turn.id, '已提交');
           const completed = run.recentTurns.find((item) => item.id === turn.id);
           const operation = operationReceipt(response);
+          const receiptPending = !operation && response.receipt_pending === true;
           if (operation) this.invalidateRecords(run, ['record', 'receipts']);
           if (completed) {
             completed.completedAt = Date.now();
             completed.summary = summarizeRecentTurn(turn, result.answer);
-            completed.receipt = receiptOutcome(operation);
+            completed.receipt = receiptPending ? '等待结果' : receiptOutcome(operation);
           }
           if (record(world)) this.scheduleDoorWake(run, world, operation);
           if (turn.kind === 'agency') await this.recordAgencyWake(run, turn, agencyAnswer, autoWakeMode, autoWakeMinutes);
@@ -714,7 +718,9 @@ export class FishbowlWorld implements World {
             const lead = turn.kind === 'activity' || turn.kind === 'visit'
               ? '交卷成功：鱼缸已收到这句发言。'
               : '交卷成功：鱼缸已收到这份回合答案。';
-            const outcome = receipt ?? '本次回应没有附操作回执，因此不能据此判定岛上动作或游戏结果。';
+            const outcome = receipt ?? (receiptPending
+              ? '小镇已收卷，操作回执待送达。请核对后续小镇回报或最近回执。'
+              : '本次回应没有附操作回执，因此不能据此判定岛上动作或游戏结果。');
             const actionFailed = operation?.ok === false;
             const gameFailure = actionFailed && doorStep
               ? '本回合已交卷，不能重交。回执里的选项不要沿用到下一轮。'
@@ -1058,9 +1064,15 @@ export class FishbowlWorld implements World {
           typeof result.code === 'string' ? run.api.redact(result.code).slice(0, 120) : undefined);
       }
       const text = run.api.redact(typeof result.text === 'string' ? result.text : JSON.stringify(result)).slice(0, 8_000);
+      const limits = turn ? shopProgramLimits(turn) : undefined;
+      const guideVerb = typeof verb === 'string' ? verb.trim() : '';
+      const programGuide = ['写程序', 'sdk', 'code', '开店 开张', '开店 3', '开店全文'].includes(guideVerb);
+      const limitHint = limits && topic.trim() === '怎么做' && programGuide
+        ? `\n本回合提交店铺程序时，程序（code / rules）最多 ${limits.code} 字，整份 JSON 最多 ${limits.total} 字。普通操作仍按本回合原字数上限。`
+        : '';
       return {
         data: JSON.parse(run.api.redact(JSON.stringify(result))) as ObjectData,
-        text: text + isleToolHint(text, Boolean(turn)),
+        text: text + isleToolHint(text, Boolean(turn)) + limitHint,
       };
     } catch (error) {
       if (!(error instanceof TownError)) return fail('逛岛查询暂时失败。');
