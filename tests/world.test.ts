@@ -773,6 +773,47 @@ describe('Fishbowl World', () => {
     expect(h.requests.some(({ url }) => url === BASE + 'isle/look')).toBe(false);
   });
 
+  it('blocks unsupported door choices without submitting the truncated turn', async () => {
+    const value = turn();
+    value.packet.messages[1].content = JSON.stringify({
+      等你回: ['轮到你：{"run":"Ga2936078cc","players":["第一位","井绘…'],
+    });
+    value.packet.reply.hint = '若无游戏选择就填 {"action":"none","world":null}';
+    const h = harness(value);
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const submit = h.world.tools()[0].handler;
+    for (const choice of ['follow', 'guess1', undefined]) {
+      const answer = JSON.stringify({ action: 'none', world: { do: 'door_step', run: 'Ga2936078cc', choice } });
+      expect(await submit({ turn_id: value.turn_id, answer }, call)).toMatchObject({
+        failed: true, text: expect.stringContaining('小镇还没收到'),
+      });
+    }
+    expect(h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'))).toHaveLength(0);
+    expect(await submit({ turn_id: value.turn_id, answer: '{"action":"none","world":null}' }, call)).toContain('交卷成功');
+    expect(h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'))).toHaveLength(1);
+  });
+
+  it('allows a choice explicitly present in the truncated round and distinguishes a rejected action from an unaccepted answer', async () => {
+    const value = turn();
+    value.packet.messages[1].content = JSON.stringify({
+      等你回: ['轮到你：{"run":"Ga2936078cc","players":["第一位","井绘…'],
+    });
+    value.packet.reply.hint = '本轮可以选 guess10（薰衣草）。';
+    const h = harness(value);
+    h.setSubmitResponse(body({ ok: true, receipt: { ok: false, code: 'WORLD_REFUSED', reason: '这个选项未生效' } }));
+    await h.world.start(h.host);
+    await vi.waitFor(() => expect(h.push).toHaveBeenCalledTimes(1));
+    const submit = h.world.tools()[0].handler;
+    const args = (choice: string) => ({
+      turn_id: value.turn_id, answer: JSON.stringify({ action: 'none', world: { do: 'door_step', run: 'Ga2936078cc', choice } }),
+    });
+    expect(await submit(args('guess1'), call)).toMatchObject({ failed: true });
+    expect(await submit(args('guess10'), call)).toContain('本回合已交卷，不能重交');
+    expect(await submit(args('guess10'), call)).toMatchObject({ failed: true });
+    expect(h.requests.filter(({ url }) => url.endsWith('/turns/ot_synthetic'))).toHaveLength(1);
+  });
+
   it('does not import game choices from a previous receipt into the next round', async () => {
     const h = harness();
     await h.world.start(h.host);

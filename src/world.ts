@@ -21,7 +21,7 @@ const ENV_PROMPT = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 export const TURN_EVENT = ID + '.turn';
 export const SUBMIT: Omit<ToolDef, 'handler'> = {
   name: ID + '_submit',
-  description: '将模型对当前鱼缸回合的完整答案原样转交给小镇。本地不限制动作或字段，由小镇按原生回合格式验证并返回回执。若显示「未交卷」，请根据小镇的错误提示在截止前修正。显示「交卷成功」后请勿再次提交。',
+  description: '将模型对当前鱼缸回合的答案转交给小镇。门后比赛资料截断时，禁止用本回合没有依据的选项试交。未交卷可按提示在截止前修正；交卷成功后请勿再次提交。',
   tags: ['act'],
   interruptible: true,
   barrierAfter: true,
@@ -67,7 +67,7 @@ export const RECORDS: Omit<ToolDef, 'handler'> = {
   },
 };
 
-type PendingTurn = Turn & { submitting?: boolean; closed?: boolean; phoneThrough?: number };
+type PendingTurn = Turn & { submitting?: boolean; closed?: boolean; phoneThrough?: number; truncatedCompetition?: boolean };
 type ObjectData = Record<string, unknown>;
 type PendingProposal = {
   id: string;
@@ -533,7 +533,8 @@ export class FishbowlWorld implements World {
           const content = run.api.redact(JSON.stringify({
             turn_id: turn.id, kind: turn.kind, deadline: turn.deadline / 1000, packet: turn.packet,
           }));
-          const choiceGuide = this.hasTruncatedPlayerList(turn)
+          const truncatedCompetition = this.hasTruncatedPlayerList(turn);
+          const choiceGuide = truncatedCompetition
             ? '「等你回」的参赛名单可能不完整。请查看本回合 hint 和其他选项；若仍缺 ID，只使用本回合允许的默认答法，否则跳过。不要空交来问选项。\n'
             : '';
           const deliveryKey = randomUUID();
@@ -541,7 +542,7 @@ export class FishbowlWorld implements World {
           const competitionWake = turn.kind === 'agency' && reasons.includes('door');
           const wakeSource = turn.kind !== 'agency' ? undefined
             : reasons.includes('pulled') ? '唤醒请求' : reasons.includes('wake') ? '自动排程' : undefined;
-          run.turns.set(turn.id, { ...turn, phoneThrough });
+          run.turns.set(turn.id, { ...turn, phoneThrough, truncatedCompetition });
           run.recentTurns.unshift({
             id: turn.id, kind: turn.kind, receivedAt: Date.now(), deadline: turn.deadline,
             deliveryKey, status: '待投递', wakeSource, competitionWake,
@@ -595,6 +596,20 @@ export class FishbowlWorld implements World {
     const autoWakeMode: 'ai' | 'fixed' = autoWakeMinutes == null ? 'ai' : 'fixed';
     const result = validateAnswer(turn, raw, autoWakeMinutes, suppliedFields);
     if ('error' in result) return { failed: true as const, text: run.api.redact(result.error) };
+    const agencyAnswer: ObjectData | undefined = turn.kind === 'agency' && turn.reply.format === 'json'
+      ? JSON.parse(result.answer) : undefined;
+    const world = agencyAnswer?.world;
+    const doorStep = record(world) && world.do === 'door_step' ? world : undefined;
+    if (doorStep && turn.truncatedCompetition) {
+      const choice = typeof doorStep.choice === 'string' ? doorStep.choice : '';
+      const literal = choice.replace(/[.*+?^{}$()|[\]\\]/gu, '\\$&');
+      const { messages, isle, choices, isle_choices } = turn.packet;
+      const material = JSON.stringify([turn.reply.hint, messages, isle, choices, isle_choices]);
+      const appearsInPacket = Boolean(choice.trim()) && new RegExp('(?:^|[^\\w-])' + literal + '(?![\\w-])', 'u').test(material);
+      if (!appearsInPacket) {
+        return { failed: true as const, text: '未交卷：本回合的门后比赛资料不完整，找不到这个选项的依据。小镇还没收到这份答案；请只用本回合明确给出的选项或 hint 允许的默认答法。' };
+      }
+    }
     turn.submitting = true;
     this.setRecentTurnStatus(run, turn.id, '处理中');
     const signal = caller ? AbortSignal.any([run.stop.signal, caller]) : run.stop.signal;
@@ -634,8 +649,11 @@ export class FishbowlWorld implements World {
               ? '交卷成功：鱼缸已收到这句发言。'
               : '交卷成功：鱼缸已收到这份回合答案。';
             const outcome = receipt ?? '本次回应没有附操作回执，因此不能据此判定岛上动作或游戏结果。';
-            const gameFailure = turn.kind === 'game' && record(response.receipt) && response.receipt.ok === false
-              ? '这一步已交卷。请等新的回合，并查看小镇是否记录了自动代打。' : '';
+            const actionFailed = operationReceipt(response)?.ok === false;
+            const gameFailure = actionFailed && doorStep
+              ? '本回合已交卷，不能重交。回执里的选项不要沿用到下一轮。'
+              : actionFailed && turn.kind === 'game'
+                ? '这一步已交卷。请等新的回合，并查看小镇是否记录了自动代打。' : '';
             return [lead, outcome, gameFailure, result.notice].filter(Boolean).join(' ');
           }
           const proposal = result.proposal;
