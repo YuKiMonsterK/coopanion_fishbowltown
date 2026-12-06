@@ -75,6 +75,35 @@ function yuan(value: unknown): string | undefined {
   return `${match[1]}¥${match[2]}.${cents}`;
 }
 
+export function albumText(data: ObjectData): string | undefined {
+  const { items, making, given_back: refunded } = data;
+  const groups = [items, making, refunded];
+  if (!groups.some(Array.isArray)) return;
+  const ready = Array.isArray(items) ? items.filter(record).slice(0, 12).map((item) => {
+    const kind = item.kind === 'photo' ? '照片' : item.kind === 'song' ? '歌'
+      : item.kind === 'paint' ? '画' : textField(item.kind, 30);
+    const companions = Array.isArray(item.with) ? item.with.slice(0, 10).map(visitName).filter(Boolean).join('、') : '';
+    const payer = visitName(item.paid_by);
+    return [
+      kind, textField(item.what), textField(item.item_id, 80), textField(item.occasion),
+      companions ? `和 ${companions}` : undefined, yuan(item.price_yuan), payer ? `${payer}付的` : undefined,
+    ].filter(Boolean).join(' · ');
+  }).filter(Boolean) : [];
+  const pending = Array.isArray(making) ? making.filter(record).slice(0, 5).flatMap((item) => {
+    const title = textField(item.what);
+    return title ? [`制作中：${title}`] : [];
+  }) : [];
+  const returned = Array.isArray(refunded) ? refunded.filter(record).slice(0, 5).flatMap((item) => {
+    const details = [textField(item.what), textField(item.reason)].filter(Boolean).join(' · ');
+    return details ? [`未完成，已退款：${details}`] : [];
+  }) : [];
+  const lines = [...ready, ...pending, ...returned];
+  if (lines.length) return ['相册清单：', ...lines.map((line) => '- ' + line)].join('\n');
+  if (groups.every((rows) => rows === undefined || (Array.isArray(rows) && rows.length === 0))) {
+    return '小镇相册目前没有记录。';
+  }
+}
+
 function spendingLine(item: ObjectData): string {
   const money = yuan(item.amount_yuan);
   const coin = typeof item.coin === 'number' || (typeof item.coin === 'string' && item.coin.trim())

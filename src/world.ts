@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { EventEnvelope, ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
-import { gameRecordText, historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
+import { albumText, gameRecordText, historyTimestamp, spendingText, townStatusText, visitDialogueText, visitsText } from './history.ts';
 import { eventConsent, identifier, StateFile, type Consent, type WorldSettings } from './state.ts';
 import { parseTurn, validateAnswer, type Proposal, type Turn } from './turn.ts';
 import { pause, record, retryWait, Town, TownError } from './town.ts';
@@ -51,12 +51,12 @@ export const LOOK: Omit<ToolDef, 'handler'> = {
 const JINGYU_SECTIONS = ['feed', 'messages', 'people', 'me', 'all'];
 export const RECORDS: Omit<ToolDef, 'handler'> = {
   name: ID + '_records',
-  description: '主人问起或你需核对小镇资料时，只读查询鲸遇、最近回执、店账、花费、串门、战绩或岛上近况。查询不会发消息、唤醒或提交动作。',
+  description: '主人问起或你需核对小镇资料时，只读查询鲸遇、最近回执、店账、花费、串门、战绩、相册清单或岛上近况。查询不会发消息、唤醒或提交动作。',
   tags: ['read'], interruptible: true,
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
-      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits', 'record', 'status'] },
+      kind: { type: 'string', enum: ['jingyu', 'receipts', 'shop', 'spending', 'visits', 'record', 'album', 'status'] },
       section: { type: 'string', enum: JINGYU_SECTIONS, description: '仅鲸遇：默认 feed（动态）。messages 查消息，people 查可以认识的鱼，me 查自己的资料，all 查全部。' },
       limit: { type: 'integer', minimum: 1, maximum: 50, description: '仅 kind=receipts 或未填写 visit_id 的 kind=visits 使用，默认 10 笔。其他查询（包括鲸遇）省略。' },
       spot: { type: 'string', minLength: 1, maxLength: 80, description: '仅店账：填她自己店的店号，省略由小镇选店。' },
@@ -853,8 +853,10 @@ export class FishbowlWorld implements World {
       route = 'status';
     } else if (kind === 'record') {
       route = 'record';
+    } else if (kind === 'album') {
+      route = 'album?limit=30';
     } else {
-      return fail('请选择鲸遇、最近回执、店账、花费、串门、战绩或岛上近况。');
+      return fail('请选择鲸遇、最近回执、店账、花费、串门、战绩、相册或岛上近况。');
     }
 
     try {
@@ -875,7 +877,12 @@ export class FishbowlWorld implements World {
       } else if (kind === 'status') {
         text = townStatusText(data);
       } else if (kind === 'record') {
-        text = gameRecordText(data);
+        const receipts = Array.isArray(data.recent_receipts) ? data.recent_receipts.filter(record).slice(0, 3) : [];
+        text = [gameRecordText(data),
+          ...(receipts.length ? ['近期操作回执（另列）：', ...receipts.map((item) => '- ' + recentReceiptLine(item, run.api))] : []),
+        ].filter(Boolean).join('\n') || undefined;
+      } else if (kind === 'album') {
+        text = albumText(data);
       } else if (Array.isArray(data.receipts)) {
         if (!data.receipts.length) text = '小镇尚无最近回执。';
         else if (data.receipts.every(record)) {

@@ -100,6 +100,13 @@ function harness(value = turn(), secrets?: { get: (name: string) => string; stor
       recent: [{ game_zh: '斗地主', outcome_zh: '赢了', points: 40 }],
       places: { arcade: { plays: 3, best: { hoops: { zh: '投篮机', score: 60, unit: '分' } } }, pier: { casts: 2 } },
       social: { visits_received: 1 },
+      recent_receipts: [{ ok: true, state: 'knocking', reason: '仍在敲门' }],
+    });
+    if (route === 'album?limit=30') return body({
+      items: [{ item_id: 'al_test', kind: 'photo', what: '合影', price_yuan: '0.25',
+        with: [{ name: '阿鲸' }], paid_by: { name: '她' }, url: 'https://example.invalid/photo.webp' }],
+      making: [{ what: '岛上小夜曲' }],
+      given_back: [{ what: '另一张照片', reason: '小镇未生成' }],
     });
     if (route === 'visits?limit=1') return body({ visits: [{
       visit_id: 'vs_example', with: { name: '阿鲸' }, role: 'host', summary: '聊了几句',
@@ -185,9 +192,17 @@ describe('Fishbowl World', () => {
     expect(gameRecord).toMatchObject({ text: expect.stringContaining('投篮机最好 60分') });
     expect(gameRecord).toMatchObject({ text: expect.stringContaining('钓鱼次数 2') });
     expect(gameRecord).toMatchObject({ text: expect.stringContaining('接待 1') });
+    expect(gameRecord).toMatchObject({ text: expect.stringContaining('近期操作回执（另列）') });
+    expect(gameRecord).toMatchObject({ text: expect.stringContaining('仍在敲门') });
+    const album = await read({ kind: 'album' }, call);
+    expect(album).toMatchObject({ text: expect.stringContaining('照片 · 合影 · al_test · 和 阿鲸 · ¥0.25 · 她付的') });
+    expect(album).toMatchObject({ text: expect.stringContaining('制作中：岛上小夜曲') });
+    expect(album).toMatchObject({ text: expect.stringContaining('未完成，已退款：另一张照片 · 小镇未生成') });
+    expect(JSON.stringify(album)).not.toContain('https://example.invalid');
     expect(h.requests.filter(({ url }) => !url.includes('turns?') && !url.includes('events?'))
       .map(({ url, init }) => [url.slice(BASE.length), init?.method])).toEqual([
       ['spending', 'GET'], ['visits?limit=1', 'GET'], ['visits/vs_example', 'GET'], ['status', 'GET'], ['record', 'GET'],
+      ['album?limit=30', 'GET'],
     ]);
   });
 
