@@ -130,7 +130,10 @@ describe('Fishbowl World', () => {
     expect(prompt).toContain('`world.do:"walk"` → `to` 完全不同');
     expect(prompt).toContain('後者照島上指南填中文地名或店名');
     expect(prompt).toContain('需要多回合完成的移動或尋人行動');
-    expect(prompt).toContain('固定自動喚醒間隔會覆蓋這個值');
+    expect(prompt).toContain('設定為 0（顯示「由她依回合決定」）時，由你自行決定 `next_wake`');
+    expect(prompt).toContain('設定為非 0 分鐘（顯示「固定每 N 分鐘」）時，這是主人指定的固定間隔，你不能更改');
+    expect(prompt).toContain('若目前設定顯示「由她依回合決定」，這是主人選的 AI 自主模式');
+    expect(prompt).toContain('若目前設定顯示「固定每 N 分鐘」，N 是主人設定的固定間隔，AI 無權更動');
     expect(prompt).toContain('讓小鎮回傳可用選項');
     expect(prompt).toContain('{"action":"world","world":{"do":"door_step","run":"局號"}}');
     expect(prompt).toContain('等主人選好後再提交下一步');
@@ -144,7 +147,7 @@ describe('Fishbowl World', () => {
     ]);
     expect(declaration.promptDocs?.[0].vars).toEqual([
       expect.objectContaining({ name: 'fishbowltown.ownerTurnPrompt', multiline: true }),
-      expect.objectContaining({ name: 'fishbowltown.autoWakeInterval' }),
+      expect.objectContaining({ name: 'fishbowltown.autoWakeInterval', description: expect.stringContaining('AI 不能更改') }),
       expect.objectContaining({ name: 'fishbowltown.manualWakeCooldown' }),
       expect.objectContaining({ name: 'fishbowltown.jingyuPerDay' }),
       expect.objectContaining({ name: 'fishbowltown.phoneNotifyMode' }),

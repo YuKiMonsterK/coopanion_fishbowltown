@@ -348,7 +348,7 @@ export class FishbowlWorld implements World {
           multiline: true,
         }, {
           name: 'fishbowltown.autoWakeInterval',
-          description: '自動喚醒設定；由 AI 決定或固定間隔。',
+          description: '自動喚醒設定。顯示「由她依回合決定」代表 0／AI 自主模式，AI 可選 next_wake；顯示「固定每 N 分鐘」代表主人指定的固定間隔，AI 不能更改，擴展會以 N 覆蓋答案中的 next_wake。',
         }, {
           name: 'fishbowltown.manualWakeCooldown',
           description: '面板手動喚醒按鈕的冷卻時間。',
